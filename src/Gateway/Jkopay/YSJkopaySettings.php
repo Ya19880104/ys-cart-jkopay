@@ -28,7 +28,12 @@ namespace YangSheep\YSCartJkopay\Gateway\Jkopay;
 defined( 'ABSPATH' ) || exit;
 
 use YangSheep\Ecommerce\Admin\YSAdminApp;
+use YangSheep\Ecommerce\Admin\Partials\YSAdminNoticePartial;
+use YangSheep\Ecommerce\Admin\YSAdminAssets;
+use YangSheep\Ecommerce\Core\Provider\YSProviderLifecycleState;
+use YangSheep\Ecommerce\Services\Checkout\YSCheckoutAllowlistMerge;
 use YangSheep\Ecommerce\Utils\YSCrypto;
+use YangSheep\Ecommerce\Utils\YSLogger;
 use YangSheep\Ecommerce\YSEcommerce;
 use YangSheep\YSCartJkopay\Plugin;
 
@@ -36,6 +41,7 @@ class YSJkopaySettings {
 
     /** 後台儲存表單 nonce action */
     private const NONCE_ACTION = 'ys_ec_jkopay_save_settings';
+    public const ENABLED_SNAPSHOT_FIELD = 'ys_ec_jkopay_enabled_snapshot';
 
     /** 設定 key 完整對照表（用於 register/save 與測試 source-grep） */
     public const SETTING_KEYS = [
@@ -51,15 +57,23 @@ class YSJkopaySettings {
     /**
      * 註冊 hook（給 YSEcommerce::init_admin / Whitelabel registry 呼叫）
      *
-     * 為避免變動 init_admin（屬於 BATCH B 的範圍），此處只註冊 admin_post handler，
-     * 不主動 add_menu_page。後台設定頁路由由 BATCH B 的 settings admin 統一提供。
+     * 為避免變動 init_admin（屬於後台設定頁整合的範圍），此處只註冊 admin_post handler，
+     * 不主動 add_menu_page。後台設定頁路由由 settings admin 統一提供。
      *
-     * v2.38.1 (BATCH G8)：額外註冊 admin_enqueue_scripts，把 password 顯示/隱藏 toggle
+     * v2.38.1：額外註冊 admin_enqueue_scripts，把 password 顯示/隱藏 toggle
      * 從原先 inline onclick 搬到外部 ys-ec-password-toggle.js。
      */
     public static function register(): void {
+        add_filter( 'ys_ec_admin_kh_addon_routes', [ __CLASS__, 'khamba_routes' ] );
         add_action( 'admin_post_ys_ec_jkopay_save_settings', [ __CLASS__, 'handle_save' ] );
         add_action( 'admin_enqueue_scripts', [ __CLASS__, 'enqueue_assets' ] );
+    }
+
+    /** 只宣告供應商設定頁；舊核心忽略這個篩選器。 */
+    public static function khamba_routes( $routes ): array {
+        $routes = is_array( $routes ) ? $routes : [];
+        $routes['ys-provider-jkopay'] = [ '' ];
+        return $routes;
     }
 
     /**
@@ -67,7 +81,7 @@ class YSJkopaySettings {
      *
      * 只在 page=ys-ecommerce-jkopay 載入 ys-ec-password-toggle.js（vanilla JS、無 jQuery 依賴）。
      * v2.38.0 settings template 原先用 inline onclick 處理 password 顯示/隱藏；
-     * v2.38.1 (BATCH G8) 改用 .ys-ec-password-toggle class + data-target 屬性 + 外部 JS。
+     * v2.38.1 改用 .ys-ec-password-toggle class + data-target 屬性 + 外部 JS。
      *
      * @param string $hook 目前 admin page hook（add_menu_page / add_submenu_page 回傳值）
      */
@@ -76,7 +90,7 @@ class YSJkopaySettings {
 
         // 雙重 guard：hook suffix 通常是 toplevel_page_ys-ecommerce-jkopay 或
         //            ys-cart_page_ys-ecommerce-jkopay，視註冊位置而定；
-        //            另以 $_GET['page'] 補強，因為 BATCH G4 的 admin menu 可能尚未 wire 進來。
+        //            另以 $_GET['page'] 補強，因為後台選單可能尚未 wire 進來。
         $page = isset( $_GET['page'] ) ? sanitize_text_field( wp_unslash( (string) $_GET['page'] ) ) : '';
         $is_jkopay_page = false !== strpos( $hook, 'ys-ecommerce-jkopay' )
             || false !== strpos( $hook, 'ys-provider-jkopay' )
@@ -95,11 +109,16 @@ class YSJkopaySettings {
         );
 
         // v2.39.5：測試連線按鈕的 vanilla JS handler（無 jQuery 依賴）
+        $script_path = dirname( __DIR__, 3 ) . '/assets/js/admin/jkopay-test-connection.js';
+        $script_version = YS_CART_JKOPAY_VERSION;
+        if ( is_file( $script_path ) ) {
+            $script_version .= '.' . substr( (string) hash_file( 'sha256', $script_path ), 0, 12 );
+        }
         wp_enqueue_script(
             'ys-ec-jkopay-test-connection',
             YS_CART_JKOPAY_URL . 'assets/js/admin/jkopay-test-connection.js',
             [],
-            YS_CART_JKOPAY_VERSION,
+            $script_version,
             true
         );
 
@@ -132,7 +151,7 @@ class YSJkopaySettings {
     /**
      * 取得設定值（給 template 顯示用）— 安全版本
      *
-     * v2.41.0 P1-A：原本 render_page() 會把 api_key/secret_key 解密後直接帶進
+     * v2.41.0：原本 render_page() 會把 api_key/secret_key 解密後直接帶進
      * template 的 input value 屬性，等於把金鑰直接寫進 HTML DOM，會被瀏覽器外掛、
      * password manager、screenshot 工具、或任何能讀 DOM 的腳本擷取。
      *
@@ -145,6 +164,7 @@ class YSJkopaySettings {
      *
      * @return array {
      *     enabled, test_mode, store_id, qr_valid_time, payment_type: string,
+     *     enabled_snapshot?: string (有生命週期時，表單渲染當下的啟用值),
      *     api_key, secret_key: '' (一律空字串，禁止洩漏到 DOM),
      *     api_key_is_set, secret_key_is_set: bool (給 template 判斷顯示「已設定」用)
      * }
@@ -158,6 +178,9 @@ class YSJkopaySettings {
 
         $out = $raw;
         $out['enabled'] = self::is_provider_enabled() ? '1' : '0';
+        if ( class_exists( YSProviderLifecycleState::class ) ) {
+            $out['enabled_snapshot'] = $out['enabled'];
+        }
         // **永不**把（即便已解密的）金鑰塞進 template 變數
         $out['api_key']           = '';
         $out['secret_key']        = '';
@@ -175,7 +198,7 @@ class YSJkopaySettings {
             case 'enabled':       return '0';
             case 'test_mode':     return '1';
             case 'qr_valid_time': return '600';
-            // v2.38.1 G1：街口真實 spec 是 onetime / regular（替代 v2.38.0 錯誤的 onepage / app）
+            // v2.38.1：街口真實 spec 是 onetime / regular（替代 v2.38.0 錯誤的 onepage / app）
             case 'payment_type':  return 'onetime';
             default:              return '';
         }
@@ -199,18 +222,46 @@ class YSJkopaySettings {
 
         $ec = YSEcommerce::get_instance();
 
-        // enabled / test_mode（checkbox：勾起來才送）
-        $ec->update_setting(
-            self::SETTING_KEYS['enabled'],
-            isset( $_POST['ys_ec_jkopay_enabled'] ) ? '1' : '0'
-        );
-        self::sync_provider_lifecycle( isset( $_POST['ys_ec_jkopay_enabled'] ) );
+        $has_lifecycle = class_exists( YSProviderLifecycleState::class );
+        if ( $has_lifecycle ) {
+            $rendered_enabled = $_POST[ self::ENABLED_SNAPSHOT_FIELD ] ?? null;
+            if ( ! in_array( $rendered_enabled, [ '0', '1' ], true ) ) {
+                wp_die(
+                    esc_html__( '表單已過期，這次的變更尚未儲存，請重新載入街口支付設定頁後再儲存。', 'ys-cart' ),
+                    '',
+                    [
+                        'response'  => 400,
+                        'link_url'  => admin_url( 'admin.php?page=ys-provider-jkopay' ),
+                        'link_text' => esc_html__( '返回街口支付設定頁', 'ys-cart' ),
+                    ]
+                );
+                return;
+            }
+        } else {
+            $rendered_enabled = (string) $ec->get_setting( self::SETTING_KEYS['enabled'], self::default_for( 'enabled' ) );
+        }
+
+        // 只有店家切換啟用，才會同步供應商、方法層與結帳清單。
+        // 同步沒有確實寫進去時不存外掛自己的任何設定，帶錯誤碼回設定頁（不假裝已儲存）。
+        $enabled = isset( $_POST['ys_ec_jkopay_enabled'] );
+        $enabled_changed = $enabled !== ( '1' === $rendered_enabled );
+        if ( $enabled_changed ) {
+            if ( $has_lifecycle && ! self::sync_provider_lifecycle( $enabled ) ) {
+                $redirect = wp_get_referer() ?: admin_url( 'admin.php?page=ys-provider-jkopay' );
+                wp_safe_redirect( add_query_arg( [
+                    'ys_ec_jkopay_saved' => '0',
+                    'ys_ec_jkopay_error' => 'provider_lifecycle_save_failed',
+                ], $redirect ) );
+                exit;
+            }
+            $ec->update_setting( self::SETTING_KEYS['enabled'], $enabled ? '1' : '0' );
+        }
         $ec->update_setting(
             self::SETTING_KEYS['test_mode'],
             isset( $_POST['ys_ec_jkopay_test_mode'] ) ? '1' : '0'
         );
 
-        // store_id（v2.38.1 G1：街口 spec 是 36-char UUID，**不可截斷**）
+        // store_id（v2.38.1：街口 spec 是 36-char UUID，**不可截斷**）
         $ec->update_setting(
             self::SETTING_KEYS['store_id'],
             mb_substr( sanitize_text_field( wp_unslash( (string) ( $_POST['ys_ec_jkopay_store_id'] ?? '' ) ) ), 0, 36 )
@@ -221,7 +272,7 @@ class YSJkopaySettings {
         // v2.38.0 hotfix：Client 端讀取已用 YSCrypto::decrypt_from_storage，這裡補齊加密側，
         // 避免設定 DB（option）洩漏即等於洩漏金鑰；與 PayUni / Shopline 設定一致。
         //
-        // v2.41.0 P1-A：改為「留空即保留現有值」(skip-on-empty)。
+        // v2.41.0：改為「留空即保留現有值」(skip-on-empty)。
         //   - 新的 template 不會把已存的金鑰回顯到 input value（DOM 不再洩漏）
         //   - 因此使用者進到設定頁時 input 會是空的，若沒輸入新值就送出，
         //     原本的「空字串覆蓋」會誤把金鑰清掉
@@ -249,32 +300,50 @@ class YSJkopaySettings {
         }
         $ec->update_setting( self::SETTING_KEYS['qr_valid_time'], (string) $valid_time );
 
-        // payment_type（v2.38.1 G1：街口真實 spec 是 onetime / regular）
+        // payment_type（v2.38.1：街口真實 spec 是 onetime / regular）
         // YSJkopayGateway::normalize_payment_type() 會自動把 v2.38.0 的 onepage/app 轉換，
         // 但這邊（save 端）直接寫入新值，避免舊值繼續流傳到 DB。
         $payment_type_raw = sanitize_text_field( wp_unslash( (string) ( $_POST['ys_ec_jkopay_payment_type'] ?? 'onetime' ) ) );
         $payment_type     = YSJkopayGateway::normalize_payment_type( $payment_type_raw );
         $ec->update_setting( self::SETTING_KEYS['payment_type'], $payment_type );
 
+        if ( $enabled_changed && $enabled && class_exists( YSCheckoutAllowlistMerge::class ) ) {
+            $list = 'gateway_enabled_list';
+            $method_id = YSJkopayGateway::GATEWAY_ID;
+            $result = YSCheckoutAllowlistMerge::merge( $list, $method_id, false );
+            if ( in_array( $result, YSCheckoutAllowlistMerge::FAILURE_RESULTS, true ) ) {
+                YSLogger::warning( 'jkopay', '街口付款方式未能加進結帳顯示清單', [ 'list' => $list, 'method' => $method_id, 'result' => $result ] );
+            }
+        }
+
         // 完成後 redirect 回設定頁
         $redirect = wp_get_referer() ?: admin_url( 'admin.php?page=ys-provider-jkopay' );
-        wp_safe_redirect( add_query_arg( 'ys_ec_jkopay_saved', '1', $redirect ) );
+        wp_safe_redirect( add_query_arg( [ 'ys_ec_jkopay_saved' => '1', 'ys_ec_jkopay_error' => false ], $redirect ) );
         exit;
     }
 
     /**
      * 顯示後台設定頁（template 由外部 admin shell 呼叫）
      *
-     * 用於 BATCH B 後台尚未整合時的 fallback 顯示。
+     * 用於後台尚未整合時的 fallback 顯示。
      */
     public static function render_page(): void {
         if ( ! current_user_can( 'manage_options' ) ) {
             wp_die( esc_html__( '權限不足。', 'ys-cart' ), 403 );
         }
 
-        // v2.41.0 P1-A：改用 get_settings_for_render()，**永不**把解密後的 secret
+        // v2.41.0：改用 get_settings_for_render()，**永不**把解密後的 secret
         // 帶進 template。template 內 input value 會強制空字串，僅以 api_key_is_set /
         // secret_key_is_set 旗標顯示「已設定」標籤；要更新請輸入新值，留空保留。
+        // 舊 Core 缺少後台外框能力時只顯示相依提示，不影響金流註冊。
+        if ( ! class_exists( YSAdminApp::class ) || ! method_exists( YSAdminApp::class, 'open' ) || ! method_exists( YSAdminApp::class, 'close' ) ) {
+            \YangSheep\YSCartJkopay\YSCoreCompatibility::render_notice(
+                sprintf( __( '街口支付設定頁需要 YS CART %s 以上，請先升級核心。', 'ys-cart-jkopay' ), \YangSheep\YSCartJkopay\YSCoreCompatibility::MINIMUM_CORE_VERSION ),
+                'warning'
+            );
+            return;
+        }
+
         $settings = self::get_settings_for_render();
 
         // 為了讓 template 取用方便，把旗標獨立解出（與既有變數命名風格一致）
@@ -284,10 +353,30 @@ class YSJkopaySettings {
         $callback_url = YSJkopayGateway::get_callback_url();
         $nonce_action = self::NONCE_ACTION;
 
+        // 核心未達街口的最低版本時，設定頁先講版本這個真正的原因（空字串＝不顯示）。
+        $core_requirement_notice = YSJkopayCoreRequirement::is_met() ? '' : YSJkopayCoreRequirement::admin_notice_text();
+
         YSAdminApp::open( '街口支付（OnlinePay）', '金物流 / 街口支付' );
+
+        $save_error = isset( $_GET['ys_ec_jkopay_error'] ) ? sanitize_text_field( wp_unslash( (string) $_GET['ys_ec_jkopay_error'] ) ) : '';
+        if ( 'provider_lifecycle_save_failed' === $save_error ) {
+            $notice = [
+                'text'  => __( '設定未完整儲存，請重新整理後再試。', 'ys-cart-jkopay' ),
+                'tone'  => 'danger',
+                'attrs' => [ 'role' => 'alert' ],
+            ];
+            if ( class_exists( YSAdminNoticePartial::class ) && method_exists( YSAdminNoticePartial::class, 'render' ) ) {
+                YSAdminNoticePartial::render( $notice );
+            } else {
+                \YangSheep\YSCartJkopay\YSCoreCompatibility::render_notice( $notice['text'], 'danger' );
+            }
+        }
 
         // 共用變數注入 template。
         $template = dirname( __DIR__, 3 ) . '/templates/admin/gateways/jkopay-settings.php';
+        if ( method_exists( YSAdminAssets::class, 'is_rebuilt_request' ) && YSAdminAssets::is_rebuilt_request() ) {
+            $template = dirname( __DIR__, 3 ) . '/templates/admin/gateways/jkopay-settings-kh.php';
+        }
         if ( file_exists( $template ) ) {
             include $template;
         } else {
@@ -307,37 +396,95 @@ class YSJkopaySettings {
     }
 
     private static function is_provider_enabled(): bool {
-        if ( class_exists( '\YangSheep\Ecommerce\Core\Provider\YSProviderLifecycleState' ) ) {
-            return \YangSheep\Ecommerce\Core\Provider\YSProviderLifecycleState::is_provider_enabled( 'ys_jkopay', Plugin::manifest() );
+        if ( class_exists( YSProviderLifecycleState::class ) ) {
+            return YSProviderLifecycleState::is_provider_enabled( 'ys_jkopay', Plugin::manifest() );
         }
 
         return '1' === (string) YSEcommerce::get_instance()->get_setting( self::SETTING_KEYS['enabled'], '0' );
     }
 
-    private static function sync_provider_lifecycle( bool $enabled ): void {
-        if ( ! class_exists( '\YangSheep\Ecommerce\Core\Provider\YSProviderLifecycleState' ) ) {
-            return;
+    /**
+     * 切換街口啟用時同步 Core 供應商與方法層。回傳 true 表示確實寫進去（或核心沒有生命週期可同步）。
+     *
+     * 新核心用 set_provider_methods_enabled（核心內部做讀改寫 CAS）；舊核心退回 update_methods_state，
+     * 先以 fresh 讀取最新方法層（不吃快取，避免把其他頁剛改的列蓋回舊值），void API 再讀回確認。
+     */
+    private static function sync_provider_lifecycle( bool $enabled ): bool {
+        $lifecycle = '\YangSheep\Ecommerce\Core\Provider\YSProviderLifecycleState';
+        if ( ! class_exists( $lifecycle ) ) {
+            return true;
         }
 
-        \YangSheep\Ecommerce\Core\Provider\YSProviderLifecycleState::set_provider_enabled( 'ys_jkopay', $enabled, Plugin::manifest() );
+        $has_new_api = method_exists( $lifecycle, 'set_provider_methods_enabled' );
+        $has_old_api = method_exists( $lifecycle, 'update_methods_state' );
+        if ( ! $has_new_api && ! $has_old_api ) {
+            return true;
+        }
 
-        $state     = \YangSheep\Ecommerce\Core\Provider\YSProviderLifecycleState::get_methods_state( 'payment' );
         $method_id = YSJkopayGateway::GATEWAY_ID;
-        $order     = 0;
-
-        foreach ( $state as $row ) {
-            if ( is_array( $row ) && isset( $row['order'] ) ) {
-                $order = max( $order, (int) $row['order'] + 1 );
+        $manifest  = Plugin::manifest();
+        try {
+            if ( ! method_exists( $lifecycle, 'set_provider_enabled' ) ) {
+                return false;
             }
+            // bool API 直接消費回傳值；舊 void API 先確認有 fresh 讀回能力。
+            $provider_return = ( new \ReflectionMethod( $lifecycle, 'set_provider_enabled' ) )->getReturnType();
+            $provider_returns_bool = $provider_return instanceof \ReflectionNamedType && 'bool' === $provider_return->getName();
+            if ( ! $provider_returns_bool && ( ! method_exists( $lifecycle, 'is_provider_enabled' )
+                || ( new \ReflectionMethod( $lifecycle, 'is_provider_enabled' ) )->getNumberOfParameters() < 3 ) ) {
+                return false;
+            }
+
+            if ( $has_new_api ) {
+                if ( true !== $lifecycle::set_provider_methods_enabled( 'payment', 'ys_jkopay', [ $method_id => $enabled ] ) ) {
+                    return false;
+                }
+            } else {
+                if ( ! method_exists( $lifecycle, 'get_methods_state' ) ) {
+                    return false;
+                }
+                $method_return = ( new \ReflectionMethod( $lifecycle, 'update_methods_state' ) )->getReturnType();
+                $method_returns_bool = $method_return instanceof \ReflectionNamedType && 'bool' === $method_return->getName();
+                $has_fresh_read = ( new \ReflectionMethod( $lifecycle, 'get_methods_state' ) )->getNumberOfParameters() >= 2;
+                if ( ! $method_returns_bool && ! $has_fresh_read ) {
+                    return false;
+                }
+
+                // 讀最新方法層再改街口這一列，其他列與排序原樣保留；先存方法層，核心初始化時就不會為這個方法建立預設列。
+                $state = $has_fresh_read ? $lifecycle::get_methods_state( 'payment', true ) : $lifecycle::get_methods_state( 'payment' );
+                $order = 0;
+                foreach ( $state as $row ) {
+                    if ( is_array( $row ) && isset( $row['order'] ) ) {
+                        $order = max( $order, (int) $row['order'] + 1 );
+                    }
+                }
+
+                if ( ! isset( $state[ $method_id ] ) || ! is_array( $state[ $method_id ] ) ) {
+                    $state[ $method_id ] = [ 'order' => $order ];
+                }
+                $state[ $method_id ]['enabled']     = $enabled;
+                $state[ $method_id ]['provider_id'] = 'ys_jkopay';
+
+                $saved = $lifecycle::update_methods_state( 'payment', $state );
+                if ( null === $saved ) {
+                    $readback = $lifecycle::get_methods_state( 'payment', true );
+                    if ( $enabled !== ( $readback[ $method_id ]['enabled'] ?? null )
+                        || 'ys_jkopay' !== ( $readback[ $method_id ]['provider_id'] ?? null ) ) {
+                        return false;
+                    }
+                } elseif ( true !== $saved ) {
+                    return false;
+                }
+            }
+
+            // 方法列失敗時不先切供應商開關，也不繼續存外掛自己的其餘設定。
+            $saved = $lifecycle::set_provider_enabled( 'ys_jkopay', $enabled, $manifest );
+            if ( null === $saved ) {
+                return $enabled === $lifecycle::is_provider_enabled( 'ys_jkopay', $manifest, true );
+            }
+            return true === $saved;
+        } catch ( \Throwable $error ) {
+            return false;
         }
-
-        if ( ! isset( $state[ $method_id ] ) || ! is_array( $state[ $method_id ] ) ) {
-            $state[ $method_id ] = [ 'order' => $order++ ];
-        }
-
-        $state[ $method_id ]['enabled']     = $enabled;
-        $state[ $method_id ]['provider_id'] = 'ys_jkopay';
-
-        \YangSheep\Ecommerce\Core\Provider\YSProviderLifecycleState::update_methods_state( 'payment', $state );
     }
 }

@@ -3,17 +3,18 @@
  * Plugin Name: YS CART - JKoPay
  * Plugin URI: https://github.com/Ya19880104/ys-cart-jkopay
  * Description: Adds the direct JKoPay gateway to YS CART as an external provider plugin.
- * Version: 1.1.9
+ * Version: 1.1.10
  * Author: YangSheep
  * Author URI: https://yangsheep.com.tw
  * Requires PHP: 8.1
  * Requires Plugins: ys-cart
+ * Requires YS CART: 2.69.9
  * Text Domain: ys-cart-jkopay
  */
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'YS_CART_JKOPAY_VERSION', '1.1.9' );
+define( 'YS_CART_JKOPAY_VERSION', '1.1.10' );
 define( 'YS_CART_JKOPAY_FILE', __FILE__ );
 define( 'YS_CART_JKOPAY_DIR', plugin_dir_path( __FILE__ ) );
 define( 'YS_CART_JKOPAY_URL', plugin_dir_url( __FILE__ ) );
@@ -40,6 +41,8 @@ spl_autoload_register(
 	}
 );
 
+define( 'YS_CART_JKOPAY_REQUIRES_CORE', \YangSheep\YSCartJkopay\YSCoreCompatibility::MINIMUM_CORE_VERSION );
+
 add_action(
 	'plugins_loaded',
 	static function (): void {
@@ -54,6 +57,8 @@ add_action(
 			);
 			return;
 		}
+
+		\YangSheep\YSCartJkopay\YSCoreCompatibility::register_notices();
 
 		if ( class_exists( '\YangSheep\PluginHubClient\YSPluginHubClient' ) ) {
 			\YangSheep\PluginHubClient\YSPluginHubClient::register(

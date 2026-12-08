@@ -18,6 +18,9 @@
  *
  * 不會在街口端建立任何真實交易（inquiry 不會建單）。
  *
+ * 扣款前確認網址自我檢查：設定完整時，同時對本站的扣款前確認網址（Entry 的 confirm_url）做一次自我連通檢查
+ * （YSJkopayConfirmSelfCheck），結果放在回覆的 `confirm_check`；只回報，不改設定、不影響上面的 auth 判定。
+ *
  * Auth：
  *   - manage_options + X-WP-Nonce（沿用 v2.30.0 YSAdminRestAuth）
  *
@@ -31,6 +34,7 @@ defined( 'ABSPATH' ) || exit;
 
 use YangSheep\Ecommerce\Api\Storefront\YSRouteRegistrar as StorefrontRouteRegistrar;
 use YangSheep\YSCartJkopay\Gateway\Jkopay\YSJkopayClient;
+use YangSheep\YSCartJkopay\Gateway\Jkopay\YSJkopayConfirmSelfCheck;
 use YangSheep\Ecommerce\Security\YSRateLimiter;
 use YangSheep\Ecommerce\Utils\YSLogger;
 
@@ -76,7 +80,7 @@ class YSJkopayTestConnectionController {
     public static function test_connection( \WP_REST_Request $request ): \WP_REST_Response {
         unset( $request );
 
-        // v2.39.5 self-review hardening：rate limit (10 calls / 60s per admin)
+        // v2.39.5 hardening：rate limit (10 calls / 60s per admin)
         // 防 admin 帳號被 cookie/session 劫持後狂打 JKoPay API（每次 inquiry 都要簽 HMAC + 連線）
         $user_id        = (int) get_current_user_id();
         $rate_limit_key = 'jkopay_test_conn_u' . $user_id;
@@ -107,6 +111,9 @@ class YSJkopayTestConnectionController {
             ], 400 );
         }
 
+        // Step 1b：扣款前確認網址自我連通檢查。連不到或被擋只回警示，不自動關閉 confirm_url。
+        $confirm_check = YSJkopayConfirmSelfCheck::run();
+
         // Step 2：產生不可能存在的 probe token
         // 用 wp_generate_uuid4() 確保極低碰撞機率；前綴 TEST_PROBE_ 利於街口端 audit log 識別
         $probe_token = 'TEST_PROBE_' . wp_generate_uuid4();
@@ -122,11 +129,12 @@ class YSJkopayTestConnectionController {
                 'message'     => $e->getMessage(),
             ] );
             return new \WP_REST_Response( [
-                'ok'      => false,
-                'success' => false,
-                'auth_ok' => false,
-                'error'   => 'exception',
-                'message' => '測試連線發生例外：' . $e->getMessage(),
+                'ok'            => false,
+                'success'       => false,
+                'auth_ok'       => false,
+                'error'         => 'exception',
+                'message'       => '測試連線發生例外：' . $e->getMessage(),
+                'confirm_check' => $confirm_check,
             ], 500 );
         }
 
@@ -136,7 +144,7 @@ class YSJkopayTestConnectionController {
         $http_status = $client->get_last_http_status();
         $resp_data   = is_array( $resp['data'] ?? null ) ? $resp['data'] : [];
         $resp_code   = (string) ( $resp_data['result'] ?? $resp_data['code'] ?? '' );
-        $resp_msg    = (string) ( $resp_data['code_msg'] ?? $resp['message'] ?? '' );
+        $resp_msg    = (string) ( $resp_data['message'] ?? $resp_data['code_msg'] ?? $resp['message'] ?? '' );
 
         // Step 5：判定 auth_ok
         // 規則：
@@ -158,6 +166,7 @@ class YSJkopayTestConnectionController {
             'response_code'    => $resp_code,
             'response_message' => mb_substr( $resp_msg, 0, 200 ),
             'probe_token'      => $probe_token, // 給 audit log 對照用
+            'confirm_check'    => $confirm_check, // 扣款前確認網址自我檢查（見 YSJkopayConfirmSelfCheck::run()）
         ], 200 );
     }
 

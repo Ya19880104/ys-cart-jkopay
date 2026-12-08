@@ -1,0 +1,175 @@
+{
+  "slug": "jkopay",
+  "parent": "4c88894701ac4a459132629b8e6fbeaee48be2c2",
+  "page": "ys-provider-jkopay",
+  "source": "src/Gateway/Jkopay/YSJkopaySettings.php",
+  "kh_template": "templates/admin/gateways/jkopay-settings-kh.php",
+  "legacy_template": "templates/admin/gateways/jkopay-settings.php",
+  "class": "YangSheep\\YSCartJkopay\\Gateway\\Jkopay\\YSJkopaySettings",
+  "nonce": "ys_ec_jkopay_save_settings",
+  "js_ids": [
+    "ys-ec-jkopay-test-connection",
+    "ys-ec-jkopay-test-status"
+  ],
+  "cases": [
+    {
+      "id": "empty",
+      "settings": {
+        "ys_ec_jkopay_enabled": "0",
+        "ys_ec_jkopay_test_mode": "0"
+      },
+      "get": {},
+      "status": 200,
+      "sha256": "633f66680fd9a9f1e2c893817e1981027cd5616f24e8440214a9591da0cb2708",
+      "output_bytes": 7183,
+      "output_crlf": 0,
+      "output_lf": 128
+    },
+    {
+      "id": "configured",
+      "settings": {
+        "ys_ec_jkopay_enabled": "1",
+        "ys_ec_jkopay_test_mode": "1",
+        "ys_ec_jkopay_store_id": "11111111-1111-1111-1111-111111111111",
+        "ys_ec_jkopay_api_key": "A10-CIPHERTEXT-API",
+        "ys_ec_jkopay_secret_key": "A10-CIPHERTEXT-SECRET",
+        "ys_ec_jkopay_qr_valid_time": "900",
+        "ys_ec_jkopay_payment_type": "onetime"
+      },
+      "get": {
+        "ys_ec_jkopay_saved": "1"
+      },
+      "status": 200,
+      "sha256": "74d64fc3cda7c21f44db77eda04f1e40d13f59f146db43184389e2e8dd139836",
+      "output_bytes": 9672,
+      "output_crlf": 0,
+      "output_lf": 162
+    },
+    {
+      "id": "regular",
+      "settings": {
+        "ys_ec_jkopay_enabled": "1",
+        "ys_ec_jkopay_test_mode": "1",
+        "ys_ec_jkopay_store_id": "11111111-1111-1111-1111-111111111111",
+        "ys_ec_jkopay_api_key": "A10-CIPHERTEXT-API",
+        "ys_ec_jkopay_secret_key": "A10-CIPHERTEXT-SECRET",
+        "ys_ec_jkopay_qr_valid_time": "900",
+        "ys_ec_jkopay_payment_type": "regular"
+      },
+      "get": {},
+      "status": 200,
+      "sha256": "0d8dfce52d61b39bc07ad5241cbad1529ac3d2764cb7207a6875c08a444838b4",
+      "output_bytes": 9544,
+      "output_crlf": 0,
+      "output_lf": 159
+    },
+    {
+      "id": "legacy-app",
+      "settings": {
+        "ys_ec_jkopay_enabled": "1",
+        "ys_ec_jkopay_test_mode": "1",
+        "ys_ec_jkopay_store_id": "11111111-1111-1111-1111-111111111111",
+        "ys_ec_jkopay_api_key": "A10-CIPHERTEXT-API",
+        "ys_ec_jkopay_secret_key": "A10-CIPHERTEXT-SECRET",
+        "ys_ec_jkopay_qr_valid_time": "900",
+        "ys_ec_jkopay_payment_type": "app"
+      },
+      "get": {},
+      "status": 200,
+      "sha256": "0d8dfce52d61b39bc07ad5241cbad1529ac3d2764cb7207a6875c08a444838b4",
+      "output_bytes": 9544,
+      "output_crlf": 0,
+      "output_lf": 159
+    },
+    {
+      "id": "legacy-onepage",
+      "settings": {
+        "ys_ec_jkopay_enabled": "1",
+        "ys_ec_jkopay_test_mode": "1",
+        "ys_ec_jkopay_store_id": "11111111-1111-1111-1111-111111111111",
+        "ys_ec_jkopay_api_key": "A10-CIPHERTEXT-API",
+        "ys_ec_jkopay_secret_key": "A10-CIPHERTEXT-SECRET",
+        "ys_ec_jkopay_qr_valid_time": "900",
+        "ys_ec_jkopay_payment_type": "onepage"
+      },
+      "get": {},
+      "status": 200,
+      "sha256": "f9097fa7b499cac2bb9086a72c4b8cb44a7cb5e544aa0794026b11c8dd4afded",
+      "output_bytes": 9544,
+      "output_crlf": 0,
+      "output_lf": 159
+    },
+    {
+      "id": "secret-only",
+      "settings": {
+        "ys_ec_jkopay_secret_key": "A10-CIPHERTEXT-SECRET"
+      },
+      "get": {},
+      "status": 200,
+      "sha256": "bff57b250f0ab6c964b89123836b729288139d6d12486b717134dccbe495bd89",
+      "output_bytes": 8845,
+      "output_crlf": 0,
+      "output_lf": 151
+    },
+    {
+      "id": "api-only",
+      "settings": {
+        "ys_ec_jkopay_enabled": "1",
+        "ys_ec_jkopay_test_mode": "1",
+        "ys_ec_jkopay_store_id": "11111111-1111-1111-1111-111111111111",
+        "ys_ec_jkopay_api_key": "A10-CIPHERTEXT-API",
+        "ys_ec_jkopay_secret_key": "",
+        "ys_ec_jkopay_qr_valid_time": "900",
+        "ys_ec_jkopay_payment_type": "onetime"
+      },
+      "get": {},
+      "status": 200,
+      "sha256": "b5164db858c6ae77fe3ce7e5bcc9022035d2645d7fd04aca367b68f467fdd43e",
+      "output_bytes": 9241,
+      "output_crlf": 0,
+      "output_lf": 156
+    },
+    {
+      "id": "no-capability",
+      "settings": {
+        "ys_ec_jkopay_enabled": "0",
+        "ys_ec_jkopay_test_mode": "0"
+      },
+      "get": {},
+      "can_manage": false,
+      "status": 403,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "output_bytes": 0,
+      "output_crlf": 0,
+      "output_lf": 0
+    }
+  ],
+  "legacy_source_sha256": "476f59156d1c275eb72d65c63c96b0dfe57e5f4a54670091b0285d4a48bbee65",
+  "legacy_template_sha256": "3074f1a3a81d2d055487d1b3136a16922e8f427426aa95066b2b9407c24cc949",
+  "repins": [
+    {
+      "dispatch": "CTRL1015-JKOPAY-SETTINGS-HINT-REPIN-1203",
+      "ruling": "CTRL1015-JKOPAY-D10-R2-RULINGS-1203 Q1",
+      "rendered_from_commit": "b0a3460a1a97f2a9e0ead62e0b874cd5dfc5098e",
+      "reason": "The probe core version 'fixture-core' is not a version string, so the legacy page now starts with the core-version notice. Each 200 case gains exactly that one notice line (+164 bytes, +1 LF); the 403 case is unchanged.",
+      "scope": "cases[].sha256, output_bytes and output_lf only; parent, legacy_source_sha256, legacy_template_sha256 and generation still describe the original parent export."
+    }
+  ],
+  "generation": {
+    "policy": "exact-git-object-bytes-v1",
+    "parent_commit": "4c88894701ac4a459132629b8e6fbeaee48be2c2",
+    "object_format": "sha1",
+    "source_blob": "8e196299d8911bbfc17acf14f096b42c6cd8f164",
+    "legacy_template_blob": "432768e8ec1f8a54d3b0af58595de1cd7b6d2fc0",
+    "export_method": "git cat-file --batch; binary streams and files; verify each file against its blob id",
+    "output_policy": "Hash original rendered bytes verbatim. No CRLF/LF normalization of source, output, or golden comparison.",
+    "test_run_policy": "Execute in a separately verified Git-object export sandbox, not a checkout with platform EOL conversion.",
+    "php_versions": [
+      "8.5.4",
+      "8.2.30"
+    ],
+    "core_commit": "30f0b2552d624c7eed5a84436a3d664eab1218b0",
+    "execution_gate": "CRLF rendering inputs are HOST_GATE rc2; no newline normalization. Only exact Git-object exports are test inputs.",
+    "shipping_boundary": "Goldens pin parent Git blobs, not arbitrary working-tree release archives. Packing from a CRLF checkout changes bytes; a reviewed LF source export is required for equivalent package bytes."
+  }
+}

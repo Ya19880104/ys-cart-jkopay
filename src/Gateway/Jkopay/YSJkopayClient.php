@@ -6,14 +6,17 @@
  *
  * 認證模型：
  *   - api-key 標頭：商家 API Key
- *   - digest 標頭：HMAC-SHA256( raw_body, secret_key ) 之 hex 字串
+ *   - digest 標頭：HMAC-SHA256( POST raw_body 或 GET query, secret_key ) 之 hex 字串
  *   - Content-Type: application/json
  *
- * 端點：
- *   - 正式：https://api.jkopay.com
- *   - UAT： https://uat-api.jkopay.com
+ * 端點（一律用街口官方文件的主機與路徑，不照抄第三方外掛）：
+ *   - 正式：https://onlinepay.jkopay.com
+ *   - UAT： https://test-onlinepay.jkopay.app
+ *   官方 OnlinePay 文件的 API 網址寫成 https://[HOST]/platform/...，沒有另列 API 主機；
+ *   文件裡出現的 OnlinePay 主機只有這兩個（正式：Web 串接範例；UAT：Entry 回應範例的 payment_url），
+ *   見 docs/jkos-open-doc/markdown/106-958、041-426。整份文件沒有 api.jkopay.com。
  *   - POST /platform/entry    建立交易
- *   - POST /platform/inquiry  查詢狀態
+ *   - GET  /platform/inquiry  查詢狀態
  *   - POST /platform/refund   退款
  *
  * @package YangSheep\YSCartJkopay\Gateway\Jkopay
@@ -30,11 +33,11 @@ use YangSheep\Ecommerce\YSEcommerce;
 
 class YSJkopayClient {
 
-    /** 正式環境 API 網域 */
-    private const API_URL_PROD = 'https://api.jkopay.com';
+    /** 正式環境 API 網域（官方文件 Web 串接 OnlinePay 範例） */
+    private const API_URL_PROD = 'https://onlinepay.jkopay.com';
 
-    /** UAT 環境 API 網域 */
-    private const API_URL_UAT = 'https://uat-api.jkopay.com';
+    /** UAT 環境 API 網域（官方文件 Entry API 回應範例） */
+    private const API_URL_UAT = 'https://test-onlinepay.jkopay.app';
 
     /** API 連線逾時秒數 */
     private const HTTP_TIMEOUT = 30;
@@ -188,16 +191,17 @@ class YSJkopayClient {
      * @return array { success: bool, data: array|null, message: string }
      */
     public function inquiry( string $platform_order_id ): array {
-        return $this->request( '/platform/inquiry', [
-            'store_id'          => $this->store_id,
-            'platform_order_id' => $platform_order_id,
-        ] );
+        if ( 1 !== preg_match( '/^[A-Za-z0-9_-]{1,60}$/D', $platform_order_id ) ) {
+            $this->last_http_status = 0;
+            return [ 'success' => false, 'data' => null, 'error' => 'invalid_platform_order_id', 'message' => '街口查詢訂單編號格式不符。' ];
+        }
+        return $this->request_get( '/platform/inquiry', 'platform_order_ids=' . $platform_order_id );
     }
 
     /**
      * 退款
      *
-     * v2.38.1 G3：街口真實 spec 欄位名為 `refund_order_id`（不是 `refund_id`）。
+     * v2.38.1：街口真實 spec 欄位名為 `refund_order_id`（不是 `refund_id`）。
      * 每一筆部分退款都需要不同的 refund_order_id；街口端會用此 key 做 idempotent 去重。
      *
      * @param string $platform_order_id 商家原始訂單編號
@@ -287,7 +291,7 @@ class YSJkopayClient {
                 'endpoint' => $endpoint,
                 'error'    => $response->get_error_message(),
             ] );
-            // R7-F1：連線層失敗（timeout 等）＝結果不明——退款 caller 據此凍結而非重送。
+            // 連線層失敗（timeout 等）＝結果不明——退款 caller 據此凍結而非重送。
             return [
                 'success'       => false,
                 'indeterminate' => true,
@@ -309,7 +313,7 @@ class YSJkopayClient {
         ] );
 
         if ( $code < 200 || $code >= 300 ) {
-            // R7-F1：HTTP 非 2xx＝伺服器層不確定（server 可能已收並處理）→ indeterminate。
+            // HTTP 非 2xx＝伺服器層不確定（server 可能已收並處理）→ indeterminate。
             return [
                 'success'       => false,
                 'indeterminate' => true,
@@ -320,9 +324,9 @@ class YSJkopayClient {
             ];
         }
 
-        // R8-F1：2xx 但**不符成功 envelope**（body 非有效 JSON 物件／缺 result 業務碼）＝
+        // 2xx 但**不符成功 envelope**（body 非有效 JSON 物件／缺 result 業務碼）＝
         // 無法判定街口是否已處理 → indeterminate。舊版把「JSON 無效或缺 result」歸成
-        // terminal，會解除凍結、允許再次退款＝重複退款風險（CODEX 終審 R8-F1）。
+        // terminal，會解除凍結、允許再次退款＝重複退款風險。
         if ( ! is_array( $data ) || ! isset( $data['result'] ) || '' === trim( (string) $data['result'] ) ) {
             YSLogger::error( 'jkopay', 'API 回應不符 envelope（缺 result）', [
                 'endpoint'  => $endpoint,
@@ -340,7 +344,7 @@ class YSJkopayClient {
         // 街口協定：result === '000' 視為成功，其餘為失敗
         $result_code = (string) $data['result'];
         if ( '000' !== $result_code ) {
-            // R7-F1：HTTP 2xx 且 envelope 完整但業務碼非 000＝provider 明確拒絕
+            // HTTP 2xx 且 envelope 完整但業務碼非 000＝provider 明確拒絕
             // （terminal，可安全重試）。
             return [
                 'success'       => false,
@@ -356,5 +360,42 @@ class YSJkopayClient {
             'data'          => is_array( $data ) ? $data : [],
             'message'       => '',
         ];
+    }
+    /** 街口官方 Inquiry：簽名與 URL 共用同一份參數字串，不送 body。 */
+    private function request_get( string $endpoint, string $query ): array {
+        $this->last_http_status = 0;
+        if ( ! $this->is_configured() ) {
+            return [ 'success' => false, 'data' => null, 'message' => '街口支付設定不完整。' ];
+        }
+        $url = $this->get_base_url() . $endpoint . '?' . $query;
+        $response = wp_remote_get( $url, [
+            'method'      => 'GET',
+            'timeout'     => self::HTTP_TIMEOUT,
+            'sslverify'   => true,
+            'redirection' => 0,
+            'headers'     => [
+                'Content-Type' => 'application/json',
+                'api-key'      => $this->api_key,
+                'digest'       => $this->sign_payload( $query ),
+            ],
+        ] );
+        if ( is_wp_error( $response ) ) {
+            return [ 'success' => false, 'indeterminate' => true, 'data' => null, 'message' => '連線失敗：' . $response->get_error_message() ];
+        }
+        $code = (int) wp_remote_retrieve_response_code( $response );
+        $this->last_http_status = $code;
+        $data = json_decode( wp_remote_retrieve_body( $response ), true );
+        $message = is_array( $data ) ? ( $data['message'] ?? $data['code_msg'] ?? '' ) : '';
+        $message = is_scalar( $message ) ? (string) $message : '';
+        if ( $code < 200 || $code >= 300 ) {
+            return [ 'success' => false, 'indeterminate' => true, 'data' => is_array( $data ) ? $data : null, 'message' => $message ?: '街口查詢 HTTP 錯誤。' ];
+        }
+        if ( ! is_array( $data ) || ! isset( $data['result'] ) || ! is_scalar( $data['result'] ) || '' === trim( (string) $data['result'] ) ) {
+            return [ 'success' => false, 'indeterminate' => true, 'data' => is_array( $data ) ? $data : null, 'message' => '街口查詢回應缺少 result 業務碼。' ];
+        }
+        if ( '000' !== (string) $data['result'] ) {
+            return [ 'success' => false, 'indeterminate' => false, 'data' => $data, 'message' => $message ?: '街口查詢業務拒絕。' ];
+        }
+        return [ 'success' => true, 'indeterminate' => false, 'data' => $data, 'message' => '' ];
     }
 }

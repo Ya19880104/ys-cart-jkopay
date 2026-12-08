@@ -37,13 +37,61 @@ $names = [];
 for ($i = 0; $i < $zip->numFiles; $i++) {
     $names[] = (string) $zip->getNameIndex($i);
 }
+// 本版 ZIP 必須與本地 owner 的完整 Hub bytes 清單相同；不是只看 loader 存在。
+$hubPrefix = 'ys-cart-jkopay/vendor/yangsheep/ys-plugin-hub-client/';
+$ownerPath = $root . '/tests/fixtures/hub-client-2.0.7-manifest.json';
+$ownerBytes = is_file($ownerPath) ? file_get_contents($ownerPath) : false;
+$owner = is_string($ownerBytes) ? json_decode($ownerBytes, true) : null;
+if (!is_array($owner) || 'ys-cart-jkopay' !== ($owner['plugin'] ?? null)
+    || '2.0.7' !== ($owner['bundle']['version'] ?? null) || 19 !== ($owner['bundle']['file_count'] ?? null)) {
+    fwrite(STDERR, "Release ZIP Hub owner manifest is missing or invalid.\n");
+    exit(1);
+}
+$hubExpected = [];
+foreach (($owner['bundle']['files'] ?? []) as $row) {
+    $path = $row['path'] ?? null;
+    if (!is_string($path) || isset($hubExpected[$path])) {
+        fwrite(STDERR, "Release ZIP Hub manifest has invalid or duplicate paths.\n");
+        exit(1);
+    }
+    $hubExpected[$path] = ['bytes' => $row['bytes'] ?? null, 'sha256' => $row['sha256'] ?? null];
+}
+$hubActual = [];
+foreach ($names as $index => $entry) {
+    if (!str_starts_with($entry, $hubPrefix) || str_ends_with($entry, '/')) {
+        continue;
+    }
+    $path = substr($entry, strlen($hubPrefix));
+    $bytes = $zip->getFromIndex($index);
+    if (!is_string($bytes) || isset($hubActual[$path])) {
+        fwrite(STDERR, "Release ZIP Hub entry cannot be read or is duplicated.\n");
+        exit(1);
+    }
+    $hubActual[$path] = ['bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)];
+}
+ksort($hubExpected, SORT_STRING);
+ksort($hubActual, SORT_STRING);
+$hubRows = '';
+foreach ($hubActual as $path => $row) {
+    $hubRows .= $path . "\t" . $row['bytes'] . "\t" . $row['sha256'] . "\n";
+}
+if (19 !== count($hubExpected) || $hubExpected !== $hubActual
+    || hash('sha256', $hubRows) !== ($owner['bundle']['file_manifest_sha256'] ?? null)
+    || isset($hubActual['src/Admin/YSHubAjaxHandler.php'])) {
+    fwrite(STDERR, "Release ZIP Hub files differ from the pinned full 2.0.7 bundle.\n");
+    exit(1);
+}
+
 $zip->close();
 
 $mustHave = [
+    'ys-cart-jkopay/templates/admin/gateways/jkopay-settings-kh.php',
     'ys-cart-jkopay/ys-cart-jkopay.php',
     'ys-cart-jkopay/manifest.php',
     'ys-cart-jkopay/vendor/autoload.php',
     'ys-cart-jkopay/vendor/yangsheep/ys-plugin-hub-client/ys-plugin-hub-client.php',
+    'ys-cart-jkopay/vendor/yangsheep/ys-plugin-hub-client/src/Admin/YSHubRestController.php',
+    'ys-cart-jkopay/vendor/yangsheep/ys-plugin-hub-client/src/Admin/YSToolboxMenuNormalizer.php',
     'ys-cart-jkopay/README.md',
     'ys-cart-jkopay/docs/headless.md',
     'ys-cart-jkopay/sdk/ys-cart-jkopay-headless.js',

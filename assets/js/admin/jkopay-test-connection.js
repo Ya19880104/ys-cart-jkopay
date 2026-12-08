@@ -9,8 +9,10 @@
  * 流程：
  *   1. 使用者按下「測試連線」 → 顯示「測試中...」
  *   2. fetch POST 帶 X-WP-Nonce
- *   3. 解析 response.success / auth_ok 顯示綠色 ✓ 或紅色 ✗ 標記
+ *   3. 解析 response.success / auth_ok，以共用狀態樣式顯示結果
  *   4. 顯示 round-trip 時間 + test/prod 標記
+ *   5. 回覆帶 confirm_check（扣款前確認網址自我檢查）時，在結果後面加一行；
+ *      ok 不是 true 就用警示樣式（文字由後端給，沒有文字時用預設警示）。
  */
 
 (function () {
@@ -49,20 +51,38 @@
     }
 
     /**
-     * 渲染狀態
+     * 渲染純文字狀態；重做頁跟隨淺深色，舊頁沿用共用標記樣式。
      *
-     * @param {string} html
+     * @param {string} title
+     * @param {string} detail
+     * @param {string} state
      */
-    function render( html ) {
-        status.innerHTML = html;
+    function render( title, detail, state ) {
+        var kh = !! status.closest( '.ysca-kh' );
+        var tones = kh
+            ? { pending: 'text-body-secondary', success: 'text-success-emphasis fw-semibold', danger: 'text-danger-emphasis fw-semibold' }
+            : { pending: 'ysca-field__hint', success: 'ysca-badge ysca-badge--success', danger: 'ysca-badge ysca-badge--danger' };
+        var primary = document.createElement( 'span' );
+        primary.className = tones[ state ];
+        var prefix = ! kh && state !== 'pending' ? ( state === 'success' ? '\u2713 ' : '\u2717 ' ) : '';
+        primary.textContent = prefix + title;
+        while ( status.firstChild ) {
+            status.removeChild( status.firstChild );
+        }
+        status.appendChild( primary );
+        if ( detail ) {
+            var secondary = document.createElement( 'span' );
+            secondary.className = kh ? 'text-body-secondary' : 'ysca-field__hint';
+            secondary.textContent = ' (' + detail + ')';
+            status.appendChild( secondary );
+        }
     }
 
     /**
      * 失敗訊息渲染（紅色）
      */
     function renderFail( title, detail ) {
-        var detailHtml = detail ? ' <span style="color:#6b7280;">(' + detail + ')</span>' : '';
-        render( '<span style="color:#dc2626;font-weight:600;">✗ ' + escape( title ) + '</span>' + detailHtml );
+        render( title, detail, 'danger' );
     }
 
     /**
@@ -70,27 +90,65 @@
      */
     function renderPass( rtMs, isTestMode ) {
         var modeLabel = isTestMode ? 'TEST' : 'PROD';
-        render(
-            '<span style="color:#16a34a;font-weight:600;">✓ 連線正常</span>' +
-            ' <span style="color:#6b7280;">(' + rtMs + 'ms, ' + modeLabel + ')</span>'
-        );
+        render( '連線正常', rtMs + 'ms, ' + modeLabel, 'success' );
     }
 
     /**
-     * 字串 escape（防 XSS — server response 不可信）
+     * 扣款前確認網址自我檢查：接在測試結果後面，一行純文字。
+     * 不是物件（或是陣列）就不顯示；ok 嚴格為 true 用說明樣式，其他一律警示樣式。
      */
-    function escape( str ) {
-        return String( str )
-            .replace( /&/g, '&amp;' )
-            .replace( /</g, '&lt;' )
-            .replace( />/g, '&gt;' )
-            .replace( /"/g, '&quot;' )
-            .replace( /'/g, '&#39;' );
+    function renderConfirm( check ) {
+        if ( ! check || typeof check !== 'object' || Array.isArray( check ) ) {
+            return;
+        }
+        var warn = check.ok !== true;
+        var text = typeof check.message === 'string' ? check.message : '';
+        if ( ! text ) {
+            if ( ! warn ) {
+                return;
+            }
+            text = '扣款前確認網址自我檢查未通過，街口付款可能全部失敗。';
+        }
+        var kh = !! status.closest( '.ysca-kh' );
+        var line = document.createElement( 'span' );
+        if ( warn ) {
+            line.className = kh ? 'alert alert-warning d-block mt-2 mb-0' : 'ysca-notice ysca-notice--warning ysca-notice--compact';
+        } else {
+            line.className = kh ? 'd-block mt-2 text-body-secondary' : 'ysca-notice ysca-notice--info ysca-notice--compact';
+        }
+        line.textContent = text;
+        status.appendChild( line );
+    }
+
+    /**
+     * 依後端回覆顯示測試結果（原本的判斷順序不變）。
+     */
+    function renderResult( result, data ) {
+        if ( data.error === 'incomplete_config' ) {
+            var missing = Array.isArray( data.missing ) ? data.missing.join( ', ' ) : '未知欄位';
+            renderFail( '設定不完整', '缺：' + missing );
+            return;
+        }
+
+        if ( data.error === 'exception' ) {
+            renderFail( '測試發生例外', data.message || '請查看 log' );
+            return;
+        }
+
+        if ( data.success && data.auth_ok ) {
+            renderPass( data.rt_ms || 0, !! data.test_mode );
+            return;
+        }
+
+        // 非 auth_ok（HTTP 4xx/5xx 或 response code 命中黑名單）
+        var http = data.http_status || result.status || 0;
+        var code = data.response_code || '—';
+        renderFail( '認證失敗', 'HTTP ' + http + ', code: ' + code );
     }
 
     btn.addEventListener( 'click', function () {
         btn.disabled = true;
-        render( '<span style="color:#6b7280;">測試中...</span>' );
+        render( '測試中...', '', 'pending' );
 
         var nonce = getNonce();
         if ( ! nonce ) {
@@ -117,27 +175,8 @@
         } )
         .then( function ( result ) {
             var data = result.data || {};
-
-            if ( data.error === 'incomplete_config' ) {
-                var missing = Array.isArray( data.missing ) ? data.missing.join( ', ' ) : '未知欄位';
-                renderFail( '設定不完整', '缺：' + missing );
-                return;
-            }
-
-            if ( data.error === 'exception' ) {
-                renderFail( '測試發生例外', data.message || '請查看 log' );
-                return;
-            }
-
-            if ( data.success && data.auth_ok ) {
-                renderPass( data.rt_ms || 0, !! data.test_mode );
-                return;
-            }
-
-            // 非 auth_ok（HTTP 4xx/5xx 或 response code 命中黑名單）
-            var http = data.http_status || result.status || 0;
-            var code = data.response_code || '—';
-            renderFail( '認證失敗', 'HTTP ' + http + ', code: ' + code );
+            renderResult( result, data );
+            renderConfirm( data.confirm_check );
         } )
         .catch( function ( err ) {
             renderFail( '網路錯誤', err && err.message ? err.message : 'unknown' );

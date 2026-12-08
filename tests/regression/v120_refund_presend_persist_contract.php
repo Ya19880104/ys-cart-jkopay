@@ -1,6 +1,6 @@
 <?php
 /**
- * Contract regression: 退款 pre-send persist 檢查（CODEX 終審 R6-F3）。
+ * Contract regression: 退款 pre-send persist 檢查。
  *
  * 保證 YSJkopayGateway::process_refund：
  *   (1) refund_order_id（對街口的冪等憑證）落盤失敗 → 中止、不呼叫 client
@@ -56,7 +56,7 @@ $assert(
 	'(2) 持久化檢查在 client refund 呼叫之前'
 );
 
-// ── R7-F1：typed outcome（indeterminate vs rejected_terminal）──
+// ── typed outcome（indeterminate vs rejected_terminal）──
 $client_src = str_replace( "\r\n", "\n", (string) file_get_contents( $base . '/src/Gateway/Jkopay/YSJkopayClient.php' ) );
 $assert(
 	substr_count( $client_src, "'indeterminate' => true" ) >= 2
@@ -69,11 +69,11 @@ $assert(
 	'(4) gateway 依 indeterminate 組 typed outcome（pre-send terminal／結果不明凍結）'
 );
 
-// (5) R8-F1：2xx 但不符成功 envelope（JSON 無效／缺 result）→ indeterminate。
+// (5) 2xx 但不符成功 envelope（JSON 無效／缺 result）→ indeterminate。
 $assert(
 	str_contains( $client_src, "! isset( \$data['result'] )" )
 	&& str_contains( $client_src, '街口回應缺少 result 業務碼' ),
-	'(5) R8-F1：HTTP 2xx 但 JSON 無效／缺 result → indeterminate（非 terminal）'
+	'(5) HTTP 2xx 但 JSON 無效／缺 result → indeterminate（非 terminal）'
 );
 
 echo "\njkopay refund pre-send persist contract: {$pass} PASS / {$fail} FAIL\n";

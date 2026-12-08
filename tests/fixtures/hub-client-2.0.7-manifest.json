@@ -1,0 +1,118 @@
+{
+  "schema": "ys-addon-hub-client-owner/v1",
+  "plugin": "ys-cart-jkopay",
+  "owner": "tests/regression/v30001_hub_client_consumer_contract.php",
+  "release": {
+    "entry": "ys-cart-jkopay.php",
+    "constant": "YS_CART_JKOPAY_VERSION",
+    "version": "1.1.10"
+  },
+  "bundle": {
+    "root": "vendor/yangsheep/ys-plugin-hub-client",
+    "version": "2.0.7",
+    "mode": "full",
+    "file_count": 19,
+    "file_manifest_sha256": "c57e06ca081847e6bb80b73a9cb37dd33dc620a4fa160b0e68da2d3d99f4fd44",
+    "files": [
+      {
+        "path": "assets/css/ys-marketplace.css",
+        "bytes": 30215,
+        "sha256": "b3779fa52f152a5c1e4e1234006e41565366391bbeea04d5d642d285bb92e155"
+      },
+      {
+        "path": "assets/js/ys-marketplace.js",
+        "bytes": 60607,
+        "sha256": "dd901a9e5c411973690705db855eae10946848ef2a39cfb6cfb1926032c1a36c"
+      },
+      {
+        "path": "index.php",
+        "bytes": 28,
+        "sha256": "bd48c24ce4500e60d2524571756787283f0d3fbfa50b116331309c09773f0cd1"
+      },
+      {
+        "path": "src/Admin/YSHubRestController.php",
+        "bytes": 35898,
+        "sha256": "58e30d0eaf821a18b4fc037909d50156e627b14ceefc0394f3c5cdd595d27ff9"
+      },
+      {
+        "path": "src/Admin/YSToolboxMenuNormalizer.php",
+        "bytes": 5439,
+        "sha256": "9af055cfbf6d9a8baa7ed9b40b84fa29aa6978c1b347fb36caa51da3d2f74eab"
+      },
+      {
+        "path": "src/Database/YSHubClientLogRepo.php",
+        "bytes": 11371,
+        "sha256": "e558ab70615750bb01ad2cb3f1611af24103bef6edafa2bdc8f9624abcb69c85"
+      },
+      {
+        "path": "src/Database/YSHubClientSettingsRepo.php",
+        "bytes": 6555,
+        "sha256": "b7f820a676b7a005f4ebc429ae2265393cc20690724e9c8a36ad6e6109323f3f"
+      },
+      {
+        "path": "src/Database/YSHubClientTableMaker.php",
+        "bytes": 29885,
+        "sha256": "2014cf631eba8dccd6da6bf59b649d94a96d09a69770909780fd6e7284572e4f"
+      },
+      {
+        "path": "src/Http/YSCircuitBreaker.php",
+        "bytes": 4027,
+        "sha256": "60cc473db1d4fb08cfd1785f12ce4fd48c8ffb07123c3020c91bf9bcee54010f"
+      },
+      {
+        "path": "src/Http/YSHubApiClient.php",
+        "bytes": 7596,
+        "sha256": "a98cb6b64d7da5bb5fb6a470f05e1f92bcc54aa066c50fa41339b5fe626d4d31"
+      },
+      {
+        "path": "src/Marketplace/YSMarketplaceInstaller.php",
+        "bytes": 8275,
+        "sha256": "02f58a461d27c2cd81305d644903e73d5757eeac0db645502ef70cd0b86bc3b7"
+      },
+      {
+        "path": "src/Marketplace/YSMarketplacePage.php",
+        "bytes": 4962,
+        "sha256": "bc2e079852679089e5b11be2e12b3e60049460079174bdb5c1d3a42bb496cba4"
+      },
+      {
+        "path": "src/Registry/YSEndpointRegistry.php",
+        "bytes": 1505,
+        "sha256": "f00966b2ebcfa03bb7492fd335fe59904debc9356850df8c66e0e9a3186b1c82"
+      },
+      {
+        "path": "src/Updater/YSPluginInfo.php",
+        "bytes": 12394,
+        "sha256": "31da7c52fdfc3679de4c0882d761144ca0c0f0ac76c4555926f2e6b82bee41f3"
+      },
+      {
+        "path": "src/Updater/YSUpdateChecker.php",
+        "bytes": 11289,
+        "sha256": "242ea642dbb89f4820c276ad2954063edc3d0d96558da8a4ab971943e96cac68"
+      },
+      {
+        "path": "src/YSPluginHubClient.php",
+        "bytes": 7564,
+        "sha256": "bac4f21292b077a451f5cbf9d1982ba2b90f1f5808222824d728b5e66cfc2bbf"
+      },
+      {
+        "path": "templates/logs-page.php",
+        "bytes": 13751,
+        "sha256": "a5736ec24daee3d4d4e98a25c3ed9ede3ba652e7d4f94bcd74e04dce53e97d09"
+      },
+      {
+        "path": "templates/marketplace-page.php",
+        "bytes": 2794,
+        "sha256": "aef61c060ba37e942c874d4ef2f7832740d49825c800cb8f256f16fb811c2356"
+      },
+      {
+        "path": "ys-plugin-hub-client.php",
+        "bytes": 7166,
+        "sha256": "c54a5b95ae953c5e8f634bb85bbad1a36f3b32f856b57419ff790ec323b4832e"
+      }
+    ]
+  },
+  "integrity": {
+    "form": "recursively-key-sorted-minified-json-utf8-lf-with-manifest_sha256-empty",
+    "manifest_sha256": "23cba5934d09a046c12cfd47ee249a0d4c93240ca6e1f0bcd0cf6a14cd3bf35d"
+  }
+}

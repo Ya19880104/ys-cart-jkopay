@@ -1,0 +1,769 @@
+{
+  "source": "https://open-doc.jkos.com/?docs=線上支付onlinepay/api列表/查詢-api",
+  "codes_source": "https://open-doc.jkos.com/?docs=線上支付onlinepay/api列表/代碼意義",
+  "authority": "FABLE-317 Q2",
+  "note": "Offline synthetic cases, no real provider payload. Only exact unique id with tradeNo and official status 0 (integer or the exact string \"0\") plus valid final_price can yield paid. The official inquiry code page lists 0 success, 100 payment fail, 101 unpaid and 102 nonexistent: 100 yields failed, 101/102 and anything else hold. The id is the number bound in payment_detail (legacy in-flight number = order number here), and final_price must equal this attempt's amount (order total 100 for legacy numbers).",
+  "cases": [
+    {
+      "name": "唯一相符已付交易",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 0,
+              "final_price": "100"
+            }
+          ]
+        }
+      },
+      "action": "paid",
+      "paid_amount": 100
+    },
+    {
+      "name": "相符交易在第二筆，狀態金額不讀第一筆",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "OTHER",
+              "tradeNo": "T-7",
+              "status": 0,
+              "final_price": "999"
+            },
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 0,
+              "final_price": "100"
+            }
+          ]
+        }
+      },
+      "action": "paid",
+      "paid_amount": 100
+    },
+    {
+      "name": "第一筆正確金額不被頂層或第二筆覆蓋",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 0,
+              "final_price": "100"
+            },
+            {
+              "platform_order_id": "OTHER",
+              "tradeNo": "T-7",
+              "status": 0,
+              "final_price": "999"
+            }
+          ]
+        },
+        "final_price": "888",
+        "status": 101
+      },
+      "action": "paid",
+      "paid_amount": 100
+    },
+    {
+      "name": "D10 相符交易金額與這次嘗試不符：hold，不交核心",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 0,
+              "final_price": "1"
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "不存在相符 id",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "OTHER",
+              "tradeNo": "T-7",
+              "status": 0,
+              "final_price": "100"
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "id 大小寫不同",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "ys7t1",
+              "tradeNo": "T-7",
+              "status": 0,
+              "final_price": "100"
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "重複 id 即使付款資訊相同也 hold",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 0,
+              "final_price": "100"
+            },
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 0,
+              "final_price": "100"
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "重複 id 不能選較有利一筆",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 101,
+              "final_price": "100"
+            },
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 0,
+              "final_price": "100"
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "相符交易缺 tradeNo",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "status": 0,
+              "final_price": "100"
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "相符交易 tradeNo 空字串",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "",
+              "status": 0,
+              "final_price": "100"
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "官方未付 101 無交易號",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "status": 101
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "官方未付 101 有交易號也不判 failed",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 101,
+              "final_price": "100"
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "官方不存在 102 無交易號",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "status": 102
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "官方不存在 102 有交易號也不判 refunded",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 102,
+              "final_price": "100"
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "官方 100 付款失敗判 failed，不是已付",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 100,
+              "final_price": "100"
+            }
+          ]
+        }
+      },
+      "action": "failed"
+    },
+    {
+      "name": "官方 100 付款失敗但交易號與已記錄的不同：hold",
+      "detail": {
+        "_ys_jkopay_trade_no": "T-OTHER"
+      },
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 100,
+              "final_price": "100"
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "未知狀態不判 failed",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 999,
+              "final_price": "100"
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "缺狀態",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "final_price": "100"
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "非官方格式狀態字串",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": "00",
+              "final_price": "100"
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "官方碼字串 0 與整數 0 同義（與通知同一套解析）",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": "0",
+              "final_price": "100"
+            }
+          ]
+        }
+      },
+      "action": "paid",
+      "paid_amount": 100
+    },
+    {
+      "name": "小數狀態不截斷成成功",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 0.5,
+              "final_price": "100"
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "缺 final_price 不繞過金額守衛",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 0
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "非數字金額",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 0,
+              "final_price": "invalid"
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "零金額",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 0,
+              "final_price": "0"
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "負金額",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 0,
+              "final_price": "-1"
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "非有限金額",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 0,
+              "final_price": "1e309"
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "小數金額不截斷成整數元入帳",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 0,
+              "final_price": "100.5"
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "整數元帶 .0 小數位照常入帳",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 0,
+              "final_price": "100.00"
+            }
+          ]
+        }
+      },
+      "action": "paid",
+      "paid_amount": 100
+    },
+    {
+      "name": "空交易清單不回退頂層 paid",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": []
+        },
+        "status": 0,
+        "final_price": "100",
+        "tradeNo": "TOP"
+      },
+      "action": "hold"
+    },
+    {
+      "name": "缺交易清單不回退舊 TradeStatus",
+      "response": {
+        "result": "000",
+        "TradeStatus": 0
+      },
+      "action": "hold"
+    },
+    {
+      "name": "交易清單非陣列",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": "invalid"
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "交易非物件",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            "invalid"
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "目標未付且另一筆已付不能錯認",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 101,
+              "final_price": "100"
+            },
+            {
+              "platform_order_id": "OTHER",
+              "tradeNo": "T-7",
+              "status": 0,
+              "final_price": "100"
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    },
+    {
+      "name": "非法 id 在對帳器回 error 且不送查詢",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 0,
+              "final_price": "100"
+            }
+          ]
+        }
+      },
+      "action": "error",
+      "order_number": "bad/query",
+      "query_calls": 0
+    },
+    {
+      "name": "D10 沒有綁定號碼回 unsupported 且不送查詢（不退回商城單號）",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": []
+        }
+      },
+      "action": "unsupported",
+      "order_number": "",
+      "query_calls": 0
+    },
+    {
+      "name": "查詢連線錯誤回 error",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": []
+        }
+      },
+      "action": "error",
+      "client_error": true
+    },
+    {
+      "name": "W8-JKO-TEST-01 相符交易在末筆：OTHER 101 不得遮蔽目標 0",
+      "response": {
+        "result": "000",
+        "status": 0,
+        "final_price": "999999",
+        "tradeNo": "top-level-must-not-count",
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "OTHER",
+              "tradeNo": "other-trade",
+              "status": 101,
+              "final_price": "999"
+            },
+            "junk",
+            null,
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "matched-trade",
+              "status": 0,
+              "final_price": "100"
+            }
+          ]
+        }
+      },
+      "action": "paid",
+      "paid_amount": 100
+    },
+    {
+      "name": "W8-JKO-TEST-01 相符交易在中間：首筆 OTHER 101 與大小寫近似 id 都不得取代目標狀態",
+      "response": {
+        "result": "000",
+        "status": 0,
+        "final_price": "999999",
+        "tradeNo": "top-level-must-not-count",
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "OTHER",
+              "tradeNo": "other-trade",
+              "status": 101,
+              "final_price": "999"
+            },
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "matched-trade",
+              "status": 0,
+              "final_price": "100"
+            },
+            {
+              "platform_order_id": "Ys7T1",
+              "tradeNo": "case-fold-attack",
+              "status": 0,
+              "final_price": "9999"
+            }
+          ]
+        }
+      },
+      "action": "paid",
+      "paid_amount": 100
+    },
+    {
+      "name": "W8-JKO-TEST-01 反向順序：相符已付款交易在首筆、OTHER 未付在後",
+      "response": {
+        "result": "000",
+        "status": 0,
+        "final_price": "999999",
+        "tradeNo": "top-level-must-not-count",
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "matched-trade",
+              "status": 0,
+              "final_price": "100"
+            },
+            {
+              "platform_order_id": "OTHER",
+              "tradeNo": "other-trade",
+              "status": 101,
+              "final_price": "999"
+            }
+          ]
+        }
+      },
+      "action": "paid",
+      "paid_amount": 100
+    },
+    {
+      "name": "W8-JKO-TEST-01 反向付款狀態：OTHER 已付款、後筆相符未付必須 hold",
+      "response": {
+        "result": "000",
+        "status": 0,
+        "final_price": "999999",
+        "tradeNo": "top-level-must-not-count",
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "OTHER",
+              "tradeNo": "other-trade",
+              "status": 0,
+              "final_price": "999"
+            },
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "matched-trade",
+              "status": 101,
+              "final_price": "100"
+            }
+          ]
+        }
+      },
+      "action": "hold"
+    }
+  ]
+}

@@ -7,6 +7,7 @@ use YangSheep\YSCartJkopay\Api\Admin\YSJkopayTestConnectionController;
 use YangSheep\YSCartJkopay\Api\YSJkopayCallbackController;
 use YangSheep\YSCartJkopay\Gateway\Jkopay\YSJkopayClient;
 use YangSheep\YSCartJkopay\Gateway\Jkopay\YSJkopayGateway;
+use YangSheep\YSCartJkopay\Gateway\Jkopay\YSJkopayPaymentAttempt;
 use YangSheep\YSCartJkopay\Gateway\Jkopay\YSJkopayPaymentReconciler;
 use YangSheep\YSCartJkopay\Gateway\Jkopay\YSJkopaySettings;
 use YangSheep\Ecommerce\YSEcommerce;
@@ -32,6 +33,9 @@ final class Plugin {
 		add_action( 'ys_ec_register_admin_rest_routes', [ $this, 'register_admin_routes' ] );
 		add_action( 'ys_ec_register_storefront_routes', [ $this, 'register_storefront_routes' ] );
 		add_action( 'ys_ec_register_payment_reconcilers', [ $this, 'register_payment_reconciler' ] );
+		// 重付時把上一次街口嘗試的號碼、金額交給 Core 歸檔，舊號碼的回呼才認得出是舊嘗試。
+		// 不看啟用狀態：關掉街口後，之前用街口的訂單重付仍要歸檔。
+		add_filter( 'ys_ec_repay_attempt_history_keys', [ YSJkopayPaymentAttempt::class, 'contribute_history_keys' ], 10, 2 );
 	}
 
 	/**
@@ -88,16 +92,18 @@ final class Plugin {
 	public function register_storefront_routes( string $namespace = '' ): void {
 		unset( $namespace );
 
-		if ( $this->is_payment_enabled() ) {
-			YSJkopayCallbackController::register_routes();
-		}
+		// 付款通知路由不綁供應商、能力、方式開關：方式關掉後，已下單的街口單仍要收得到入帳通知。
+		// 憑證沒設時路由照樣在，由 handler 在驗章、找單之前回 503（可重試），不會拿空金鑰驗章。
+		YSJkopayCallbackController::register_routes();
 	}
 
+	/**
+	 * 付款對帳器只看外掛已載入、憑證已設定，不看供應商、能力、方式開關。
+	 *
+	 * 開關只決定還開不開放新結帳；關掉之後，已下單、還沒付款的街口單仍要在逾時取消前向街口補查。
+	 * 憑證沒設時查不了街口，不註冊，核心照「沒有對帳器」處理，不會顯示成會自動確認。
+	 */
 	public function register_payment_reconciler( $registry ): void {
-		if ( ! $this->is_payment_enabled() ) {
-			return;
-		}
-
 		if ( ! interface_exists( '\YangSheep\Ecommerce\Services\Payment\YSPaymentReconcilerInterface' ) ) {
 			return;
 		}

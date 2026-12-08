@@ -43,11 +43,14 @@ return [
 		'icon'                => 'dashicons-money-alt',
 	],
 	'callback_routes'    => [
-		'payment_notify' => [ 'namespace' => 'ys-ecommerce-headless/v1', 'route' => '/payment/jkopay/callback', 'methods' => [ 'POST' ], 'permission_callback' => [ \YangSheep\YSCartJkopay\Api\YSJkopayCallbackController::class, 'callback_permission' ], 'signature_scheme' => 'jkopay_hmac' ],
+		'payment_notify'  => [ 'namespace' => 'ys-ecommerce-headless/v1', 'route' => '/payment/jkopay/callback', 'methods' => [ 'POST' ], 'permission_callback' => [ \YangSheep\YSCartJkopay\Api\YSJkopayCallbackController::class, 'callback_permission' ], 'signature_scheme' => 'jkopay_hmac' ],
+		// 扣款前確認（Entry 的 confirm_url）：官方文件沒有替這個請求定義簽章，端點只讀不寫。
+		'payment_confirm' => [ 'namespace' => 'ys-ecommerce-headless/v1', 'route' => '/payment/jkopay/confirm', 'methods' => [ 'POST' ], 'permission_callback' => [ \YangSheep\YSCartJkopay\Api\YSJkopayCallbackController::class, 'confirm_permission' ], 'signature_scheme' => 'none' ],
 	],
+	// 街口官方文件的 OnlinePay 主機（正式／UAT），與 YSJkopayClient 送出的網域一致。
 	'allowed_hosts'      => [
-		'uat-onlinepay.jkopay.app',
-		'onlinepay.jkopay.app',
+		'test-onlinepay.jkopay.app',
+		'onlinepay.jkopay.com',
 	],
 	'health_check'       => [
 		'callback'  => null,
