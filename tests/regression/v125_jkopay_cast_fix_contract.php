@@ -5,7 +5,7 @@
  *
  * 借用 status-cast 替身；Core lifecycle／detail CAS／對帳協調用 --core-root 指定的原始碼。不開資料庫、不連網。
  *
- * 用法：php -n -d sys_temp_dir=G:/tmp v125_jkopay_cast_fix_contract.php --plugin-root=<外掛> --core-root=<Core 匯出>
+ * 用法：php -n -d sys_temp_dir=<暫存目錄> v125_jkopay_cast_fix_contract.php --plugin-root=<外掛> --core-root=<Core 匯出>
  */
 declare( strict_types = 1 );
 

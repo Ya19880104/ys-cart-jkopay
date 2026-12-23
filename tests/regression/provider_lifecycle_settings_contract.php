@@ -1,7 +1,7 @@
 <?php
 /**
  * Settings save behaviour against isolated, stateful Core API doubles.
- * Run only with php -n -d sys_temp_dir=G:/tmp; children retain both arguments.
+ * Run only with php -n -d sys_temp_dir=<暫存目錄>; children retain both arguments.
  * --source=<path> permits the same assertions against an immutable base or mutant.
  * This proves add-on control flow; it does not run WordPress, HTTP or a database.
  */
@@ -149,12 +149,12 @@ namespace {
         if ( str_starts_with( $arg, '--case=' ) ) { $case = substr( $arg, 7 ); }
         if ( str_starts_with( $arg, '--core-file=' ) ) { $core_file = substr( $arg, 12 ); }
     }
-    $cases = [ 'modern-enable', 'modern-disable', 'modern-no-fresh', 'modern-false', 'modern-throw', 'provider-false', 'provider-throw', 'legacy-void', 'legacy-void-disable', 'legacy-void-silent-method', 'legacy-void-silent-provider', 'legacy-no-fresh', 'legacy-true', 'legacy-true-disable', 'legacy-false', 'legacy-throw', 'legacy-provider-false', 'legacy-mixed', 'legacy-new-row', 'absent-class', 'absent-methods', 'permission', 'nonce', 'settings-mixed', 'blank-secrets', 'error-notice', 'no-error-notice', 'fallback-redirect' ];
+    $cases = [ 'modern-enable', 'modern-disable', 'modern-no-fresh', 'modern-false', 'modern-throw', 'provider-false', 'provider-throw', 'legacy-void', 'legacy-void-disable', 'legacy-void-silent-method', 'legacy-void-silent-provider', 'legacy-no-fresh', 'legacy-true', 'legacy-true-disable', 'legacy-false', 'legacy-throw', 'legacy-provider-false', 'legacy-mixed', 'legacy-new-row', 'absent-class', 'absent-methods', 'permission', 'nonce', 'settings-mixed', 'blank-secrets', 'error-notice', 'no-error-notice', 'fallback-redirect', 'env-production', 'env-missing', 'env-invalid', 'env-space-lead', 'env-space-trail', 'env-zero-space', 'env-true', 'env-array', 'env-tag', 'env-empty', 'env-slashed' ];
     if ( '' === $case ) {
         $pass = 0; $fail = 0; $assertions = 0;
         foreach ( $cases as $name ) {
             $pipes = [];
-            $process = proc_open( [ PHP_BINARY, '-n', '-d', 'sys_temp_dir=G:/tmp', __FILE__, '--case=' . $name, '--source=' . $source ], [ 0 => [ 'pipe', 'r' ], 1 => [ 'pipe', 'w' ], 2 => [ 'pipe', 'w' ] ], $pipes );
+            $process = proc_open( [ PHP_BINARY, '-n', '-d', 'sys_temp_dir=' . ( ini_get( 'sys_temp_dir' ) ?: sys_get_temp_dir() ), __FILE__, '--case=' . $name, '--source=' . $source ], [ 0 => [ 'pipe', 'r' ], 1 => [ 'pipe', 'w' ], 2 => [ 'pipe', 'w' ] ], $pipes );
             if ( ! is_resource( $process ) ) { echo "FAIL {$name}: could not start isolated child\n"; ++$fail; continue; }
             fclose( $pipes[0] ); $out = stream_get_contents( $pipes[1] ); $err = stream_get_contents( $pipes[2] ); fclose( $pipes[1] ); fclose( $pipes[2] ); $rc = proc_close( $process );
             $result = json_decode( trim( $out ), true );
@@ -183,13 +183,14 @@ namespace {
     if ( 'legacy-new-row' === $case ) { JkoTrace::$state['ys_ec_jkopay'] = 'invalid-old-row'; }
     if ( 'fallback-redirect' === $case ) { JkoTrace::$referer = ''; }
     $legacy_disable = in_array( $case, [ 'legacy-void-disable', 'legacy-true-disable' ], true );
-    if ( $legacy_disable ) {
+    $disable = $legacy_disable || 'modern-disable' === $case;
+    if ( $disable ) {
         JkoTrace::$state['ys_ec_jkopay']['enabled'] = true;
         JkoTrace::$provider_enabled = true;
         JkoTrace::$options['ys_ec_jkopay_enabled'] = '1';
     }
     $original_state = JkoTrace::$state;
-    $common = 'public static function get_methods_state(string $d, bool $fresh = false): array { \JkoTrace::$calls[] = [$fresh ? "fresh-methods" : "read", $d]; return \JkoTrace::$state; } public static function is_provider_enabled(string $id, ?array $manifest = null, bool $fresh = false): bool { \JkoTrace::$calls[] = [$fresh ? "fresh-provider" : "provider-read", $id]; return \JkoTrace::$provider_enabled; }';
+    $common = 'public static function get_methods_state(string $d, bool $fresh = false): array { \JkoTrace::$calls[] = [$fresh ? "fresh-methods" : "read", $d]; return \JkoTrace::$state; } public static function is_provider_enabled(string $id, ?array $manifest = null, bool $fresh = false): bool { \JkoTrace::$calls[] = [$fresh ? "fresh-provider" : "provider-read", $id]; return \JkoTrace::$provider_enabled; } public static function is_method_enabled(string $d, string $m, ?array $manifest = null, bool $fresh = false): bool { return \JkoTrace::$provider_enabled && true === (\JkoTrace::$state[$m]["enabled"] ?? null); }';
     if ( 'legacy-no-fresh' === $case ) { $common = 'public static function get_methods_state(string $d): array { return \JkoTrace::$state; } public static function is_provider_enabled(string $id): bool { return false; }'; }
     if ( 'modern-no-fresh' === $case ) { $common = ''; }
     $provider = 'public static function set_provider_enabled(string $id, bool $enabled, ?array $manifest = null): bool { return \JkoTrace::provider($id, $enabled, $manifest); }';
@@ -211,6 +212,11 @@ namespace {
     $_POST = [ 'ys_ec_jkopay_enabled' => '1', 'ys_ec_jkopay_test_mode' => '1', 'ys_ec_jkopay_store_id' => '<b>12345678-1234-1234-1234-123456789012-TOO-LONG</b>', 'ys_ec_jkopay_api_key' => '<b>new-api</b>', 'ys_ec_jkopay_secret_key' => 'new-secret', 'ys_ec_jkopay_qr_valid_time' => '120', 'ys_ec_jkopay_payment_type' => 'app' ];
     $_GET = [];
     if ( 'modern-disable' === $case ) { unset( $_POST['ys_ec_jkopay_enabled'], $_POST['ys_ec_jkopay_test_mode'] ); }
+    // 執行環境是兩個選項：字串 '1' 存測試、'0' 存正式（去掉 WP 跳脫後完全相同，不先修剪）；
+    // 沒送照舊頁勾選框的行為存正式；其他值（前後空白、'true'、'on'、陣列、空字串）不寫，原本的環境不翻轉。
+    $env_posted = [ 'env-production' => '0', 'env-invalid' => 'on', 'env-space-lead' => ' 1', 'env-space-trail' => '1 ', 'env-zero-space' => ' 0', 'env-true' => 'true', 'env-array' => [ '1' ], 'env-tag' => '<b>1</b>', 'env-empty' => '', 'env-slashed' => '\\1' ];
+    if ( array_key_exists( $case, $env_posted ) ) { $_POST['ys_ec_jkopay_test_mode'] = $env_posted[ $case ]; }
+    if ( 'env-missing' === $case ) { unset( $_POST['ys_ec_jkopay_test_mode'] ); }
     if ( $legacy_disable ) { unset( $_POST['ys_ec_jkopay_enabled'] ); }
     if ( 'blank-secrets' === $case ) { $_POST['ys_ec_jkopay_api_key'] = ''; $_POST['ys_ec_jkopay_secret_key'] = ''; }
     if ( 'settings-mixed' === $case ) { $_POST['ys_ec_jkopay_qr_valid_time'] = '1801'; $_POST['ys_ec_jkopay_payment_type'] = 'unexpected'; }
@@ -289,31 +295,38 @@ namespace {
             $assert( 'old-api' === JkoTrace::$options['ys_ec_jkopay_api_key'] && '0' === JkoTrace::$options['ys_ec_jkopay_enabled'], 'failure preserves enabled and credential options' );
             if ( in_array( $case, [ 'modern-false', 'modern-throw', 'legacy-false', 'legacy-throw', 'legacy-void-silent-method', 'legacy-no-fresh' ], true ) ) { $assert( ! in_array( 'provider', array_column( $core, 0 ), true ), 'failed method write does not change provider' ); }
         } else {
-            $enabled = ! in_array( $case, [ 'modern-disable', 'legacy-void-disable', 'legacy-true-disable' ], true );
-            $assert( '1' === ( $query['ys_ec_jkopay_saved'] ?? '' ) && ! isset( $query['ys_ec_jkopay_error'] ), 'success redirects and removes stale error' );
+            $enabled = ! $disable;
+            // 關閉之後設定頁不登記：回供應商管理頁，不帶設定頁的參數。
+            $assert( ( $enabled ? [ 'page' => 'ys-provider-jkopay', 'ys_ec_jkopay_saved' => '1' ] : [ 'page' => 'ys-ec-providers', 'ys_ec_provider_updated' => '1', 'ys_ec_jkopay_disabled' => '1' ] ) === $query, 'success returns to a page that still exists and removes stale error' );
             $assert( ( $enabled ? '1' : '0' ) === JkoTrace::$options['ys_ec_jkopay_enabled'], 'own enabled option reflects checkbox' );
             $assert( 'keep' === JkoTrace::$options['unrelated_option'], 'unrelated option preserved' );
             $assert( '12345678-1234-1234-1234-123456789012' === JkoTrace::$options['ys_ec_jkopay_store_id'], 'store ID sanitizes and caps at 36 characters' );
-            $assert( ( 'modern-disable' === $case ? '0' : '1' ) === JkoTrace::$options['ys_ec_jkopay_test_mode'], 'test-mode checkbox preserved' );
+            $env_expected = match ( true ) {
+                in_array( $case, [ 'modern-disable', 'env-missing', 'env-production' ], true ) => '0',
+                in_array( $case, [ 'env-invalid', 'env-space-lead', 'env-space-trail', 'env-zero-space', 'env-true', 'env-array', 'env-tag', 'env-empty' ], true ) => 'old-test',
+                default => '1',
+            };
+            $assert( $env_expected === JkoTrace::$options['ys_ec_jkopay_test_mode'], 'execution environment: exact string 1 or 0 saved, missing saves production like the old checkbox, other values leave the stored value unchanged' );
             $assert( ( 'settings-mixed' === $case ? '600' : '120' ) === JkoTrace::$options['ys_ec_jkopay_qr_valid_time'], 'QR limits preserved' );
             $assert( ( 'settings-mixed' === $case ? 'onetime' : 'regular' ) === JkoTrace::$options['ys_ec_jkopay_payment_type'], 'payment type normalization preserved' );
             $assert( ( 'blank-secrets' === $case ? 'old-api' : 'encrypted:new-api' ) === JkoTrace::$options['ys_ec_jkopay_api_key'], 'API key encryption/blank retention preserved' );
             $assert( ( 'blank-secrets' === $case ? 'old-secret' : 'encrypted:new-secret' ) === JkoTrace::$options['ys_ec_jkopay_secret_key'], 'secret encryption/blank retention preserved' );
             if ( in_array( JkoTrace::$mode, [ 'absent', 'neither' ], true ) ) { $assert( [] === $core, 'unavailable lifecycle mutators use own options only' ); }
             else {
-                $assert( $enabled === JkoTrace::$state['ys_ec_jkopay']['enabled'], 'method state reflects checkbox' );
+                $assert( true === JkoTrace::$state['ys_ec_jkopay']['enabled'], 'method is on after enabling and stays on after closing' );
                 $assert( 'ys_jkopay' === JkoTrace::$state['ys_ec_jkopay']['provider_id'], 'method belongs to this provider' );
                 $assert( $original_state['foreign'] === ( JkoTrace::$state['foreign'] ?? null ) && $original_state['odd'] === ( JkoTrace::$state['odd'] ?? null ), 'mixed unrelated rows preserved exactly' );
                 $assert( ( 'legacy-new-row' === $case ? 8 : 3 ) === JkoTrace::$state['ys_ec_jkopay']['order'], 'existing order or append position preserved' );
                 $assert( 'legacy-new-row' === $case || 'retain' === ( JkoTrace::$state['ys_ec_jkopay']['extra'] ?? null ), 'owned extra fields preserved' );
-                $assert( in_array( 'provider', array_column( $core, 0 ), true ), 'provider toggle follows successful method write' );
+                $assert( in_array( 'provider', array_column( $core, 0 ), true ), 'provider toggle is written' );
                 $assert( $enabled === JkoTrace::$provider_enabled, 'provider state reflects checkbox' );
-                if ( $legacy_disable ) {
+                if ( $disable ) {
+                    // 關閉只關供應商：付款方式那一列原樣留著，再啟用才會一次就全部打開。
                     $assert( true === $original_state['ys_ec_jkopay']['enabled'] && ! isset( $_POST['ys_ec_jkopay_enabled'] )
-                        && false === JkoTrace::$state['ys_ec_jkopay']['enabled'] && false === JkoTrace::$provider_enabled
-                        && '0' === JkoTrace::$options['ys_ec_jkopay_enabled'], 'legacy enabled-to-disabled save updates method, provider and own mirror' );
-                }
-                if ( 'modern' === JkoTrace::$mode ) { $assert( [ 'new', 'payment', 'ys_jkopay', [ 'ys_ec_jkopay' => $enabled ] ] === $core[0], 'new API preferred with precise delta and no stale read' ); }
+                        && $original_state === JkoTrace::$state && false === JkoTrace::$provider_enabled
+                        && '0' === JkoTrace::$options['ys_ec_jkopay_enabled'], 'enabled-to-disabled save closes provider and own mirror, method rows untouched' );
+                    $assert( ( 'legacy-void' === JkoTrace::$mode ? [ 'provider', 'fresh-provider' ] : [ 'provider' ] ) === array_column( $core, 0 ), 'closing calls only the provider switch (void API verified by fresh readback)' );
+                } elseif ( 'modern' === JkoTrace::$mode ) { $assert( [ 'new', 'payment', 'ys_jkopay', [ 'ys_ec_jkopay' => true ] ] === $core[0], 'new API preferred with precise delta and no stale read' ); }
                 else {
                     // 舊核心退路先 fresh 讀最新方法層再改（不吃快取），void 再讀回確認。
                     $assert( ( 'legacy-void' === JkoTrace::$mode ? [ 'fresh-methods', 'legacy', 'fresh-methods', 'provider', 'fresh-provider' ] : [ 'fresh-methods', 'legacy', 'provider' ] ) === array_column( $core, 0 ), 'legacy guarded fallback reads fresh state first and verifies void with fresh readback' );

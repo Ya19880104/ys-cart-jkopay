@@ -96,8 +96,12 @@ class YSJkopayGateway implements YSGatewayInterface {
         return '街口支付';
     }
 
+    /**
+     * 供應商關著時街口還登記著，只為了先前訂單的退款（Plugin::register_gateway()）。
+     * 那一句列在 YS CART「金流設置」那一列給店家看；結帳頁不列關掉的方式，顧客看不到。
+     */
     public function get_description(): string {
-        return '使用街口支付 APP 掃碼或網頁付款。';
+        return $this->is_enabled() ? '使用街口支付 APP 掃碼或網頁付款。' : '這個付款方式已關閉，只用來處理先前訂單的退款。';
     }
 
     public function get_icon(): string {
@@ -115,13 +119,15 @@ class YSJkopayGateway implements YSGatewayInterface {
              . '</svg>';
     }
 
+    /**
+     * 街口這個來源開著沒有：只看供應商，不看「金流設置」那一列自己的開關。
+     *
+     * YS CART 列結帳可選方式時，另外檢查那一列的開關和結帳清單。這裡回 false 會讓「金流設置」把那一列鎖住（「來源設定未啟用」），
+     * 店家在那裡關掉之後就再也按不開。
+     */
     public function is_enabled(): bool {
         if ( class_exists( '\YangSheep\Ecommerce\Core\Provider\YSProviderLifecycleState' ) ) {
-            return \YangSheep\Ecommerce\Core\Provider\YSProviderLifecycleState::is_method_enabled(
-                'payment',
-                self::GATEWAY_ID,
-                Plugin::manifest()
-            );
+            return \YangSheep\Ecommerce\Core\Provider\YSProviderLifecycleState::is_capability_enabled( 'ys_jkopay', 'payment', Plugin::manifest() );
         }
 
         $ec = YSEcommerce::get_instance();

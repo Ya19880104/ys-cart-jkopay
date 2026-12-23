@@ -23,7 +23,7 @@ function a10_check( string $name, bool $ok ): void {
 }
 function a10_probe( string $mode, array $case ): array {
 	global $root, $fixture_path, $run_dir;
-	$command = [ PHP_BINARY, $root . '/tests/Support/unify-a10-render-probe.php', $root, $mode, base64_encode( json_encode( $case, JSON_THROW_ON_ERROR ) ), $fixture_path ];
+	$command = [ PHP_BINARY, '-n', '-d', 'sys_temp_dir=' . sys_get_temp_dir(), $root . '/tests/Support/unify-a10-render-probe.php', $root, $mode, base64_encode( json_encode( $case, JSON_THROW_ON_ERROR ) ), $fixture_path ];
 	$out = $run_dir . '/' . $case['id'] . '-' . $mode;
 	$process = proc_open( $command, [ 0 => [ 'pipe', 'r' ], 1 => [ 'file', $out . '.stdout', 'x' ], 2 => [ 'file', $out . '.stderr', 'x' ] ], $pipes, $root, null, [ 'bypass_shell' => true, 'create_new_console' => false ] );
 	if ( ! is_resource( $process ) ) { throw new RuntimeException( 'Cannot run renderer.' ); }
@@ -80,7 +80,7 @@ foreach ( $fixture['cases'] as $case ) {
 	a10_check( $label . ' no ciphertext/secret value is disclosed', ! str_contains( $kh['html'], 'A10-CIPHERTEXT-' ) && 0 === $x->query( '//input[@type="password" and @value!=""]' )->length );
 	a10_check( $label . ' real core Partials produce Khamba card and zero legacy visual classes', $x->query( '//*[contains(concat(" ",normalize-space(@class)," ")," card-x ")]' )->length > 0 && 0 === $x->query( '//*[contains(concat(" ",normalize-space(@class)," ")," card-body ") or contains(concat(" ",normalize-space(@class)," ")," ysca-input ") or contains(concat(" ",normalize-space(@class)," ")," btn-primary ")]' )->length );
 	// 完整掃描每個 class；只認固定核心元件的身分掛點與重做頁樣式。
-	$allowed_classes = explode( ' ', 'alert alert-link alert-success alert-warning align-items-center btn-dark-x btn-soft card-head card-x col-12 col-md-6 col-sm-4 col-sm-8 col-xl-3 d-block d-flex flex-wrap form-check form-check-input form-control form-label form-select form-switch form-text fs-5 fw-normal fw-semibold g-3 gap-2 gap-3 mb-0 on pref-row row sm-btn small tabs text-body-secondary vstack ys-ec-password-toggle ysca-btn ysca-btn--primary ysca-btn--sm ysca-card ysca-description-list ysca-field ysca-kh ysca-notice ysca-notice--success ysca-notice--warning ysca-stack-md ysca-tabs ysca-tabs--navigation' );
+	$allowed_classes = explode( ' ', 'alert alert-link alert-success alert-warning align-items-center bg-transparent border-0 btn-dark-x btn-soft card-head card-x col-12 col-md-6 col-sm-4 col-sm-8 col-xl-3 column-gap-3 column-gap-4 d-block d-flex flex-nowrap flex-wrap form-check form-check-input form-check-label form-control form-label form-select form-switch form-text fs-5 fw-bold fw-normal fw-semibold g-3 gap-1 gap-2 gap-3 icon-btn input-group mb-0 on pref-row row row-gap-1 row-gap-2 sm sm-btn small tabs text-body-secondary text-break vstack ys-ec-password-toggle ysca-btn ysca-btn--primary ysca-btn--sm ysca-card ysca-description-list ysca-field ysca-field-unit ysca-kh ysca-notice ysca-notice--success ysca-notice--warning ysca-radio-note ysca-stack-md ysca-switch-state__off ysca-switch-state__on ysca-tabs ysca-tabs--navigation' );
 	$unknown = []; foreach ( $x->query( '//*[@class]' ) as $n ) { foreach ( preg_split( '/\s+/', trim( $n->getAttribute( 'class' ) ), -1, PREG_SPLIT_NO_EMPTY ) as $c ) { if ( ! in_array( $c, $allowed_classes, true ) ) { $unknown[] = $c; } } }
 	a10_check( $label . ' every emitted class belongs to the pinned core vocabulary', [] === $unknown );
 	$unnamed = [];
@@ -94,7 +94,36 @@ foreach ( $fixture['cases'] as $case ) {
 	a10_check( $label . ' no inline style, event handler or script; hostile merchant stays escaped', 0 === $unsafe && 0 === $x->query( '//script|//img[@src="x"]' )->length );
 	if ( 'jkopay' === $fixture['slug'] ) {
 		a10_check( $label . ' both password toggles keep the frozen JS class and exact targets', 1 === $x->query( '//button[contains(concat(" ",normalize-space(@class)," ")," ys-ec-password-toggle ") and @data-target="ys_ec_jkopay_api_key"]' )->length && 1 === $x->query( '//button[contains(concat(" ",normalize-space(@class)," ")," ys-ec-password-toggle ") and @data-target="ys_ec_jkopay_secret_key"]' )->length );
-		foreach ( [ '在結帳頁顯示街口支付選項', '送單到 test-onlinepay.jkopay.app（測試環境）', '上線前請務必取消勾選，並使用正式環境的 store_id / api_key / secret_key。' ] as $text ) { a10_check( $label . ' original toggle description stays visible ' . $text, str_contains( $d->textContent, $text ) ); }
+		foreach ( [ '在結帳頁顯示街口支付選項', '執行環境', '正式環境', '測試環境' ] as $text ) { a10_check( $label . ' original toggle description stays visible ' . $text, str_contains( $d->textContent, $text ) ); }
+		// The test-mode toggle became two side-by-side options; the go-live reminder sits in the note under the selected test option.
+		a10_check( $label . ' test environment note is shown when the test option is selected', '0' === (string) ( $case['settings']['ys_ec_jkopay_test_mode'] ?? '1' ) || str_contains( $d->textContent, '目前是測試環境，不會真的扣款。上線前請改成「正式環境」，並換成正式環境的三組金鑰。' ) );
+		// The go-live reminder lives only inside the test option's note (shown with that option), never as a standing field description.
+		$reminder_outside = 0;
+		foreach ( $x->query( '//text()[contains(., "上線前請改成「正式環境」")]' ) as $t ) {
+			if ( 0 === $x->query( 'ancestor::*[starts-with(@id, "ys_ec_jkopay_test_mode-") and substring(@id, string-length(@id) - 4) = "-note"]', $t )->length ) { ++$reminder_outside; }
+		}
+		a10_check( $label . ' go-live reminder sits only in the test option note; no standing description', 0 === $reminder_outside && 0 === $x->query( '//*[@id="ys_ec_jkopay_test_mode-hint"]' )->length );
+		// 畫面只寫店家看得懂的字；街口文件上的英文名稱放在 README 的對照表。欄位的 id、name 由上面逐欄位的比對看著。
+		foreach ( [ 'Khamba' => $kh['html'], 'legacy' => $legacy['html'] ] as $ui => $page_html ) {
+			[ $page_dom, $page_x ] = a10_dom( $page_html );
+			$shown  = preg_replace( '/\s+/u', ' ', $page_dom->textContent );
+			$jargon = array_filter( [ 'dummy probe', '/platform/', 'API Key + Secret Key', 'Webhook', 'HMAC 摘要送出', '（store_id）', '（onetime）', '（regular）', 'UAT', 'test-onlinepay', 'api_key' ], static fn( string $word ): bool => str_contains( $shown, $word ) );
+			a10_check( $label . ' ' . $ui . ' page shows no JKoPay API terms: ' . implode( ' | ', $jargon ), [] === $jargon );
+			$types = []; foreach ( $page_x->query( '//select[@name="ys_ec_jkopay_payment_type"]/option' ) as $o ) { $types[ $o->getAttribute( 'value' ) ] = trim( $o->textContent ); }
+			a10_check( $label . ' ' . $ui . ' store and payment type labels are plain words', [ 'onetime' => '一次付款', 'regular' => '定期扣款' ] === $types && 1 === $page_x->query( '//label[@for="ys_ec_jkopay_store_id" and normalize-space(.)="商店 ID"]' )->length );
+			a10_check( $label . ' ' . $ui . ' notification URL says where to paste it', str_contains( $shown, '付款結果通知網址' ) && str_contains( $shown, '請把這個網址填到街口商家後台的「Result URL」。' ) && str_contains( $shown, '/jkopay/' ) );
+			a10_check( $label . ' ' . $ui . ' connection test says it creates no transaction', str_contains( $shown, '不會建立任何真實交易。' ) === ( 1 === $page_x->query( '//*[@id="ys-ec-jkopay-test-connection"]' )->length ) );
+		}
+		// 頁首不寫付款編號用哪一種格式；金鑰已經設定時，輸入框裡的字就夠了，下面不再寫一次，還沒設定時才寫說明。
+		foreach ( [ 'Khamba' => $kh['html'], 'legacy' => $legacy['html'] ] as $ui => $page_html ) {
+			[ $page_dom, $page_x ] = a10_dom( $page_html );
+			$shown = preg_replace( '/\s+/u', ' ', $page_dom->textContent );
+			a10_check( $label . ' ' . $ui . ' page has no order-number format line', ! str_contains( $shown, '編號統一' ) && ! str_contains( $shown, '沿用舊格式' ) );
+			foreach ( [ 'api_key' => '會放在每次 API 請求的 api-key 標頭。', 'secret_key' => '用於計算 HMAC-SHA256 摘要。請妥善保密，切勿分享給第三方。' ] as $key => $explanation ) {
+				$saved = '已設定，留空保留現有值；輸入新值即更新' === $page_x->evaluate( 'string(//input[@id="ys_ec_jkopay_' . $key . '"]/@placeholder)' );
+				a10_check( $label . ' ' . $ui . ' ' . $key . ' is explained below the input only while it is not set', $saved !== str_contains( $shown, $explanation ) && ! str_contains( $shown, '金鑰不會顯示於此處' ) );
+			}
+		}
 		$script_version = 'fixture-addon.' . substr( hash_file( 'sha256', $root . '/assets/js/admin/jkopay-test-connection.js' ), 0, 12 );
 		a10_check( $label . ' modified script has a content-bound cache version and unchanged REST binding', $script_version === ( $kh['enqueues']['ys-ec-jkopay-test-connection']['version'] ?? null ) && 'https://a10.example.test/wp-json/ys-ecommerce-headless/v1/admin/jkopay/test-connection' === ( $kh['localized']['ys-ec-jkopay-test-connection']['value']['endpoint'] ?? null ) && 'fixture-wp-rest' === ( $kh['localized']['ys-ec-jkopay-test-connection']['value']['nonce'] ?? null ) );
 	}

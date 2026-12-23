@@ -2,7 +2,7 @@
 /**
  * 本外掛的 Hub client 保管契約：只讀檔案，不載入 WordPress 或產品程式。
  *
- * FABLE-384：full client 固定版本、完整 bytes 清單及核心消費面分開核對。
+ * full client 固定版本、完整 bytes 清單及核心消費面分開核對。
  */
 declare(strict_types=1);
 

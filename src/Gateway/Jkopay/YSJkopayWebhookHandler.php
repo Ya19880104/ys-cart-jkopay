@@ -219,7 +219,7 @@ class YSJkopayWebhookHandler {
         if ( YSJkopayPaymentAttempt::CLASS_UNKNOWN === $class ) {
             // 號碼不屬於這張訂單的任何付款嘗試：不入帳。不記進遲到帳本（帳本裡的號碼之後會被認成這張單的舊嘗試），
             // 改寫訂單事件給店家核對。
-            return self::record_unsettled( $order_id, $entry_id, $number, $facts, 'unknown_attempt' );
+            return self::record_unsettled( $order, $entry_id, $number, $facts, 'unknown_attempt' );
         }
 
         // 先核對再寫：交易序號、金額（目前嘗試＝送給街口的凍結金額；舊格式與舊嘗試＝取整比對規則）、幣別。
@@ -601,13 +601,16 @@ class YSJkopayWebhookHandler {
 
     /**
      * 不能入帳的付款成功款（交易號、金額或幣別不符、Core 拒絕、歸屬說不清）：記遲到付款帳本給店家處理。
+     * 先留 Core 讀得到的那一份（YSJkopayLatePaid）：少了它，Core 等候時間一到就會開放重付，顧客會付兩次。
      *
      * @param array<string,mixed> $facts
      */
     private static function hold_payment( int $order_id, object $order, string $number, string $class, array $facts, string $problem ): array {
-        $record = YSJkopayPaymentAttempt::record_late( $order_id, $number, self::ledger_facts( $facts ), $class, $problem );
-        if ( YSJkopayPaymentAttempt::LATE_FAILED === $record['state'] ) {
-            // 帳本寫不進去＝錢收了、沒有紀錄，記 CRITICAL 並讓街口重送（帳本以內容雜湊去重，重送不重複）。
+        $record = self::keep_for_core( $order, $class, $number, $facts )
+            ? YSJkopayPaymentAttempt::record_late( $order_id, $number, self::ledger_facts( $facts ), $class, $problem )
+            : null;
+        if ( null === $record || YSJkopayPaymentAttempt::LATE_FAILED === $record['state'] ) {
+            // 帳本寫不進去＝錢收了、沒有紀錄，記 CRITICAL 並讓街口重送（兩份紀錄都去重，重送不重複）。
             self::log_unrecorded( '付款成功通知無法入帳（' . $problem . '），帳本也寫不進去，請街口重送', $order_id, $number, $facts, 'hold_persist_failed', [
                 'problem' => $problem,
             ] );
@@ -636,13 +639,23 @@ class YSJkopayWebhookHandler {
     }
 
     /**
-     * 號碼不屬於這張訂單任何付款嘗試的已驗章成功款：寫訂單事件（同一筆只寫一次）並記 CRITICAL。
-     *
-     * 事件寫成才回成功（200）；寫不成就回失敗讓街口重送，不能只剩 log。
+     * 給 Core 留一筆「街口說已付款、沒有入帳」。
      *
      * @param array<string,mixed> $facts
      */
-    private static function record_unsettled( int $order_id, string $entry_id, string $number, array $facts, string $reason ): array {
+    private static function keep_for_core( object $order, string $class, string $number, array $facts ): bool {
+        return YSJkopayLatePaid::keep( $order, $class, $number, $facts['trade_no'], $facts['currency'], $facts['amount'] ?? $facts['final_price_raw'] );
+    }
+
+    /**
+     * 號碼不屬於這張訂單任何付款嘗試的已驗章成功款：給 Core 留紀錄、寫訂單事件（同一筆都只寫一次）並記 CRITICAL。
+     *
+     * 都寫成才回成功（200）；寫不成就回失敗讓街口重送，不能只剩 log。
+     *
+     * @param array<string,mixed> $facts
+     */
+    private static function record_unsettled( object $order, string $entry_id, string $number, array $facts, string $reason ): array {
+        $order_id    = (int) $order->id;
         $platform_id = self::utf8_cut( $number, 64 );
         $trade_no    = self::utf8_cut( (string) $facts['trade_no'], 64 );
         $amount      = null !== $facts['amount'] ? (string) $facts['amount'] : '';
@@ -653,7 +666,8 @@ class YSJkopayWebhookHandler {
         ] );
         $recorded = false;
         try {
-            $recorded = class_exists( YSOrderAdmin::class ) && method_exists( YSOrderAdmin::class, 'log_order_event_once' )
+            $recorded = self::keep_for_core( $order, YSJkopayPaymentAttempt::CLASS_UNKNOWN, $number, $facts )
+                && class_exists( YSOrderAdmin::class ) && method_exists( YSOrderAdmin::class, 'log_order_event_once' )
                 && true === YSOrderAdmin::log_order_event_once( $order_id, self::EVENT_PAID_NOT_SETTLED, self::EVENT_PAID_NOT_SETTLED . ':' . $key, [
                     'message'  => sprintf(
                         '街口付款成功（交易號 %s，金額 %s），但付款編號不屬於這張訂單的付款嘗試，系統沒有自動入帳。請到街口後台核對，確認要補入帳或退款。',

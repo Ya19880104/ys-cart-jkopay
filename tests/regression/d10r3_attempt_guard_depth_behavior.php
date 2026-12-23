@@ -1,8 +1,8 @@
 <?php
 /**
- * D10 R2 終審第 5.4 節沒抓到的三個突變（J19、J19B、J24）補正式測格：深度防禦各層要各自有格子。
+ * 先前突變測試沒抓到的三個突變（J19、J19B、J24）補正式測格：深度防禦各層要各自有格子。
  *
- *   X05（前一輪終審的反例，R2 終審附錄 A.4 搬進來）：別張訂單的 Core 派送 context 內呼叫街口的 process_payment()。
+ *   X05（先前反例清單裡的一格搬進來）：別張訂單的 Core 派送 context 內呼叫街口的 process_payment()。
  *     甲：在訂單 300 的派送內付訂單 301 → 第一層（派送 context 的訂單 ID）就擋下：不進綁定、不送 Entry、兩張訂單都不綁號。
  *     乙：context 的訂單 ID 寫成 301、operation key 卻是訂單 300 那一次嘗試的 → 第二層（綁定核 operation key 是否
  *         由這張訂單的嘗試導出）擋下：不送 Entry、不綁號，error log 記 stale_attempt。
@@ -10,7 +10,7 @@
  *     （src/Plugin.php 的重付歸檔 filter 不看啟用開關）。
  *
  * 用法：
- *   php -n -d sys_temp_dir=G:/tmp tests/regression/d10r3_attempt_guard_depth_behavior.php \
+ *   php -n -d sys_temp_dir=<暫存目錄> tests/regression/d10r3_attempt_guard_depth_behavior.php \
  *       --core-root=<Core 匯出> [--plugin-root=<外掛樹，預設本 repo>]
  *
  * 沒帶 --core-root（或找不到 Core 類別）時印 SKIP 並以 0 結束：Core 不在本 repo 內。

@@ -1,16 +1,16 @@
 <?php
 /**
- * D10 終審（R1、R4）補格：付款成功通知「回 200 只能是已入帳／冪等或帳本已寫入」、帳本與入帳寫失敗要回非 200、
+ * 補格：付款成功通知「回 200 只能是已入帳／冪等或帳本已寫入」、帳本與入帳寫失敗要回非 200、
  * 綁定與歸屬的邊界、上限、對帳器。
  *
  * 用法：
- *   php -n -d sys_temp_dir=G:/tmp tests/regression/d10r2_attempt_settlement_behavior.php \
+ *   php -n -d sys_temp_dir=<暫存目錄> tests/regression/d10r2_attempt_settlement_behavior.php \
  *       --core-root=<Core 匯出> [--plugin-root=<外掛樹，預設本 repo>]
  *
  * 沒帶 --core-root（或找不到 Core 類別）時印 SKIP 並以 0 結束：Core 不在本 repo 內。
  *
- * 格子取自終審附錄 A 的審查者反例（X06、X09～X13、X15、X20、X21，另加終審 R4 的選配格 X22），
- * 期望照 R1 修正後的規則寫死：重送一律 HTTP 500（1.1.10 的碼）。輸出只印固定文字，不印號碼或亂數，
+ * 格子編號沿用反例清單（X06、X09～X13、X15、X20、X21，另加選配格 X22），
+ * 期望照修正後的規則寫死：重送一律 HTTP 500（1.1.10 的碼）。輸出只印固定文字，不印號碼或亂數，
  * 讓 stdout SHA256 可以跨樹比對。
  */
 
@@ -211,7 +211,7 @@ r2_cell( 'X06 帳本寫失敗', static function (): void {
 
 // =============================================================================
 // X20：入帳那一句寫失敗、丟例外 → 500 → 重送入帳一次
-// 也是 W6 普查的 J-OLD-WRITE：入帳前不先寫交易序號或處理標記，寫入失敗不被吞掉（終審 M2 掛名）。
+// 也涵蓋 J-OLD-WRITE：入帳前不先寫交易序號或處理標記，寫入失敗不被吞掉。
 // =============================================================================
 r2_cell( 'X20（J-OLD-WRITE）入帳落盤失敗與例外', static function (): void {
 	[ $n ] = r2_first( 220 );
@@ -244,9 +244,9 @@ r2_cell( 'X20（J-OLD-WRITE）入帳落盤失敗與例外', static function (): 
 } );
 
 // =============================================================================
-// X11：小數金額照商店進位設定取整後送 Entry，不擋單（ADD2，主控 12-07 改判裁定 15；入帳、退款與記錄依據見
+// X11：小數金額照商店進位設定取整後送 Entry，不擋單（入帳、退款與記錄依據見
 // d10r4_rulings_behavior 的 R4-DEC）。結帳頁照常列出街口。
-// 夾具的 YSPriceHelper::round 是真 Core 的簽名（回 int，依 price_rounding 取整）；三種進位模式各跑一次（終審 M1）。
+// 夾具的 YSPriceHelper::round 是真 Core 的簽名（回 int，依 price_rounding 取整）；三種進位模式各跑一次。
 // 0.50：無條件捨去後是 0 元，不送出（金額不正確）；無條件進位與四捨五入是 1 元，照送。
 // =============================================================================
 const X11_SENT = [
@@ -278,7 +278,7 @@ foreach ( [ 'floor', 'ceil', 'round' ] as $r2_rounding ) {
 		$res = d10_pay( 183, d10_checkout( 183 ) );
 		r2_check( "X11（{$r2_rounding}）訂單金額 500.00（對照）：照常送出", true === ( $res['result']['success'] ?? null ) && 500 === ( D10::detail( 183 )['ys_jkopay_amount'] ?? null ) );
 
-		// 主控裁定 15（12-04）：小數金額訂單在結帳頁照常列出街口；0.5 低於最低 1 元照舊不列。
+		// 小數金額訂單在結帳頁照常列出街口；0.5 低於最低 1 元照舊不列。
 		$gateway = new \YangSheep\YSCartJkopay\Gateway\Jkopay\YSJkopayGateway();
 		r2_check( "X11（{$r2_rounding}）結帳頁：小數金額（500.5、500.01、1.99，total 或 order_total）照常列出街口，0.5 低於最低金額不列",
 			true === $gateway->is_available( [ 'total' => 500.5 ] ) && true === $gateway->is_available( [ 'total' => 500.01 ] )
@@ -393,7 +393,7 @@ r2_cell( 'X15 列的閘道欄與明細分歧', static function (): void {
 } );
 
 // =============================================================================
-// X22（終審 R4 選配）：沒有嘗試紀錄的舊單、訂單列的閘道已是別家 → 合併整合後：舊格式號碼判舊嘗試、未付款時入帳
+// X22（選配格）：沒有嘗試紀錄的舊單、訂單列的閘道已是別家 → 合併整合後：舊格式號碼判舊嘗試、未付款時入帳
 // =============================================================================
 r2_cell( 'X22 沒有嘗試紀錄的舊單已換別家', static function (): void {
 	D10::seed( 240, [ 'gateway_id' => 'ys_ec_payuni_credit', 'payment_method' => 'ys_ec_payuni_credit', 'gateway_trade_no' => '' ] );

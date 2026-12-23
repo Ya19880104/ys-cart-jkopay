@@ -1,11 +1,11 @@
 <?php
 /**
- * D10 R2 終審 M2：付款通知讀單的查詢失敗，不得當成「找不到訂單」回 200（W6 普查 M04）。
+ * 付款通知讀單的查詢失敗，不得當成「找不到訂單」回 200。
  *
  *   - J-OUTER-ERROR：controller 第一次讀單的查詢失敗或丟例外 → 回 500 讓街口重送，訂單列一個位元組都不寫，留 error log；
  *     排除故障後同一則通知重送 → 200、入帳一次。新格式號碼（find）、舊格式號碼（find_by_number）、丟例外各一格。
  *   - 查無正控：查詢成功、零列（訂單真的不存在）→ 非付款成功的通知照具名政策回 200「order not found, no retry」；
- *     主控另裁（終審 S14）：付款成功通知除了原本的 warning，再記一筆結構化 error log（街口交易序號、號碼、狀態、金額），
+ *     另外：付款成功通知除了原本的 warning，再記一筆結構化 error log（街口交易序號、號碼、狀態、金額），
  *     不帶簽章、原始 body 或金鑰；不新增後台通知。非付款成功的通知維持只有 warning。
  *     合併整合：付款成功通知找不到訂單改回 500 要求重送，error log 以「CRITICAL:」開頭。
  *   - J-INNER-ERROR：外層讀到單、handler 重新讀單讀不到（或丟例外）→ 回 500；重送入帳一次。
@@ -13,7 +13,7 @@
  *   - J-OLD-WRITE（入帳那一句寫入失敗）掛在 d10r2_attempt_settlement_behavior 的 X20。
  *
  * 用法：
- *   php -n -d sys_temp_dir=G:/tmp tests/regression/d10r3_notify_lookup_failure_behavior.php \
+ *   php -n -d sys_temp_dir=<暫存目錄> tests/regression/d10r3_notify_lookup_failure_behavior.php \
  *       --core-root=<Core 匯出> [--plugin-root=<外掛樹，預設本 repo>]
  *
  * 沒帶 --core-root（或找不到 Core 類別）時印 SKIP 並以 0 結束：Core 不在本 repo 內。
@@ -198,11 +198,12 @@ r3_cell( '查無正控 訂單真的不存在', static function (): void {
 		$warned = r3_logs( 'warning', '找不到對應訂單' );
 		$errors = r3_logs( 'error', '付款成功通知找不到對應訂單' );
 		$ctx    = $errors[0]['context'] ?? null;
-		r3_check( "查無正控 {$name}：保留原本的 warning，另記一筆結構化 CRITICAL error log（街口交易序號、號碼、狀態、金額）",
+		// 1.1.11：查無的 CRITICAL 另帶原因碼 reason；查詢成功、零列＝no_row（新舊格式號碼都一樣）。
+		r3_check( "查無正控 {$name}：保留原本的 warning，另記一筆結構化 CRITICAL error log（街口交易序號、號碼、狀態、金額、原因碼）",
 			1 === count( $warned ) && 1 === count( $errors ) && is_array( $ctx )
 			&& str_starts_with( (string) ( $errors[0]['message'] ?? '' ), 'CRITICAL:' )
-			&& [ 'final_price', 'parsed_order_id', 'platform_order_id', 'status', 'trade_no' ] === ( static function ( array $keys ): array { sort( $keys ); return $keys; } )( array_keys( $ctx ) )
-			&& $number === $ctx['platform_order_id'] && $trade === $ctx['trade_no'] && 0 === $ctx['status'] && '500' === $ctx['final_price'] );
+			&& [ 'final_price', 'parsed_order_id', 'platform_order_id', 'reason', 'status', 'trade_no' ] === ( static function ( array $keys ): array { sort( $keys ); return $keys; } )( array_keys( $ctx ) )
+			&& $number === $ctx['platform_order_id'] && $trade === $ctx['trade_no'] && 0 === $ctx['status'] && '500' === $ctx['final_price'] && 'no_row' === $ctx['reason'] );
 		$dump = (string) json_encode( D10::$logs, JSON_UNESCAPED_UNICODE );
 		r3_check( "查無正控 {$name}：log 不含簽章、原始 body 或金鑰",
 			! str_contains( $dump, $sig ) && ! str_contains( $dump, D10::SECRET ) && ! str_contains( $dump, '"transaction"' )

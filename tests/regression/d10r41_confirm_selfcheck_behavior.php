@@ -1,13 +1,13 @@
 <?php
 /**
- * D10 R4.1（主控裁定 (1)）：後台「測試連線」同時對本站的扣款前確認網址（Entry 的 confirm_url）做一次自我連通檢查。
+ * 後台「測試連線」同時對本站的扣款前確認網址（Entry 的 confirm_url）做一次自我連通檢查。
  *
  *   - 用不存在的編號 POST 到 Entry 會帶給街口的同一個網址，預期 HTTP 200 + {"valid":false}（不可扣款）。
  *   - 連不到、被擋、轉址、回覆不對、不是 https、本機或內網網址：回覆的 confirm_check 帶警示（ok=false）與明確說明，
  *     記一筆 warning；不自動關閉 confirm_url，測試連線原本的結果不變。
  *
  * 用法：
- *   php -n -d sys_temp_dir=G:/tmp tests/regression/d10r41_confirm_selfcheck_behavior.php \
+ *   php -n -d sys_temp_dir=<暫存目錄> tests/regression/d10r41_confirm_selfcheck_behavior.php \
  *       --core-root=<Core 匯出> [--plugin-root=<外掛樹，預設本 repo>]
  *
  * 確認端點用外掛原始碼（YSJkopayCallbackController::handle_confirm），夾具只把 wp_remote_post 轉給它或回腳本回覆；

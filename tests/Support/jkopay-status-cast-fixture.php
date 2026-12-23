@@ -318,7 +318,7 @@ namespace {
             && 1 === preg_match( "/define\\(\\s*'YS_ECOMMERCE_VERSION',\\s*'([^']+)'\\s*\\)/", (string) file_get_contents( $core . '/ys-cart.php' ), $match ) ) {
             define( 'YS_ECOMMERCE_VERSION', $match[1] );
         }
-        foreach ( [ 'Gateway/Jkopay/YSJkopayCoreRequirement.php', 'Gateway/Jkopay/YSJkopayPaymentAttempt.php', 'Gateway/Jkopay/YSJkopayStatus.php', 'Gateway/Jkopay/YSJkopayPaymentObservation.php', 'Gateway/Jkopay/YSJkopayDuplicatePayment.php' ] as $relative ) { if ( is_file( $plugin . '/src/' . $relative ) ) { require_once $plugin . '/src/' . $relative; } }
+        foreach ( [ 'Gateway/Jkopay/YSJkopayCoreRequirement.php', 'Gateway/Jkopay/YSJkopayPaymentAttempt.php', 'Gateway/Jkopay/YSJkopayStatus.php', 'Gateway/Jkopay/YSJkopayPaymentObservation.php', 'Gateway/Jkopay/YSJkopayDuplicatePayment.php', 'Gateway/Jkopay/YSJkopayLatePaid.php' ] as $relative ) { if ( is_file( $plugin . '/src/' . $relative ) ) { require_once $plugin . '/src/' . $relative; } }
         foreach ( [ 'Gateway/Jkopay/YSJkopayClient.php', 'Gateway/Jkopay/YSJkopayGateway.php', 'Gateway/Jkopay/YSJkopayWebhookHandler.php', 'Gateway/Jkopay/YSJkopayPaymentReconciler.php', 'Api/YSJkopayCallbackController.php' ] as $relative ) { require_once $plugin . '/src/' . $relative; }
     }
 }

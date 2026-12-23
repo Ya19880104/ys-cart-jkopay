@@ -22,7 +22,7 @@ use YangSheep\Ecommerce\Utils\YSLogger;
  *         金額只收 JSON 整數或整數字串，浮點數不收（hold）。查單入帳的交易號隨付款明細
  *         寫成訂單備註（YSJkopayPaymentObservation::QUERY_PAID_NOTE），另寫一筆查單成功訂單事件。
  *         交易號無法辨識、與這次嘗試已記錄的不同（只核新格式號碼）、幣別或金額不符時 hold，
- *         訂單事件照寫原因（錢已收到，要留紀錄給店家核對）。
+ *         訂單事件照寫原因，並給 Core 留一筆「已付款但沒入帳」（YSJkopayLatePaid），Core 不會開放重付。
  *       - 100 付款失敗：判失敗（目前嘗試已記過別筆交易序號時 hold）。之後 Core 開的新嘗試換新號碼，
  *         舊號碼若晚到成功仍照晚到成功流程交 Core 入帳。
  *       - 101 訂單尚未付款、102 訂單編號不存在、其他：hold（不是付款失敗）。
@@ -51,6 +51,10 @@ final class YSJkopayPaymentReconciler implements YSPaymentReconcilerInterface {
 		$order_id          = (int) ( $order->id ?? 0 );
 		$platform_order_id = is_string( $detail['ys_jkopay_platform_order_id'] ?? null ) ? $detail['ys_jkopay_platform_order_id'] : '';
 
+		// 1.1.10 以前只記在遲到付款紀錄的付款，先補成 Core 讀得到的紀錄；付款明細已經改過，這一輪不查，下一輪照常。
+		if ( YSJkopayLatePaid::adopt_ledger( $order, $detail ) ) {
+			return YSPaymentReconcileResult::hold( 'An earlier JKoPay payment is waiting for review.' );
+		}
 		if ( '' === $platform_order_id ) {
 			return YSPaymentReconcileResult::unsupported( 'JKoPay platform order id is missing.' );
 		}
@@ -63,10 +67,8 @@ final class YSJkopayPaymentReconciler implements YSPaymentReconcilerInterface {
 		if ( ! in_array( $class, [ YSJkopayPaymentAttempt::CLASS_CURRENT, YSJkopayPaymentAttempt::CLASS_LEGACY_CURRENT ], true ) ) {
 			return YSPaymentReconcileResult::hold( 'JKoPay number does not belong to the current payment attempt.' );
 		}
-		$current  = YSJkopayPaymentAttempt::CLASS_CURRENT === $class;
-		$frozen   = $current ? YSJkopayPaymentAttempt::frozen_amount( $detail ) : null;
-		$book     = $order->total ?? null;
-		$fraction = YSJkopayPaymentAttempt::book_has_fraction( $book );
+		$current = YSJkopayPaymentAttempt::CLASS_CURRENT === $class;
+		$frozen  = $current ? YSJkopayPaymentAttempt::frozen_amount( $detail ) : null;
 		// 目前嘗試若已記過街口交易序號，查詢結果必須是同一筆。
 		$recorded_trade = (string) ( $detail[ YSJkopayWebhookHandler::META_TRADE_NO ] ?? '' );
 
@@ -107,9 +109,10 @@ final class YSJkopayPaymentReconciler implements YSPaymentReconcilerInterface {
 			return YSPaymentReconcileResult::hold( 'JKoPay inquiry has not confirmed payment.', null, $data );
 		}
 
-		$amount = $this->extract_paid_amount( $transaction );
-		$hold   = '';
-		$why    = '';
+		$amount   = $this->extract_paid_amount( $transaction );
+		$currency = is_string( $transaction['currency'] ?? null ) ? strtoupper( trim( $transaction['currency'] ) ) : '';
+		$hold     = '';
+		$why      = '';
 		if ( 1 !== preg_match( '/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/D', $trade_no ) ) {
 			$hold = 'JKoPay inquiry has no confirmed trade number.';
 			$why  = '交易號無法辨識';
@@ -118,22 +121,23 @@ final class YSJkopayPaymentReconciler implements YSPaymentReconcilerInterface {
 			// 先前通知寫的交易序號，同一個號碼後來真的付款成功時照常入帳（與付款成功通知一致）。
 			$hold = 'JKoPay inquiry trade number differs from the recorded one.';
 			$why  = '交易號與這次付款已記錄的不同';
-		} else {
-			$currency = is_string( $transaction['currency'] ?? null ) ? strtoupper( trim( $transaction['currency'] ) ) : '';
-			if ( '' !== $currency && 'TWD' !== $currency ) {
-				$hold = 'JKoPay inquiry currency is not TWD.';
-				$why  = '幣別不是新台幣';
-			} elseif ( ! self::amount_ok( $amount, $current, $frozen, $book, $fraction ) ) {
-				$hold = 'JKoPay inquiry amount does not match this payment attempt.';
-				$why  = '金額與這次付款不符';
-			}
+		} elseif ( '' !== $currency && 'TWD' !== $currency ) {
+			$hold = 'JKoPay inquiry currency is not TWD.';
+			$why  = '幣別不是新台幣';
+		} elseif ( ! self::amount_ok( $amount, $current, $frozen, $order->total ?? null ) ) {
+			$hold = 'JKoPay inquiry amount does not match this payment attempt.';
+			$why  = '金額與這次付款不符';
 		}
 
 		// 街口確認付款成功：不論能不能自動入帳都先留訂單事件（同一筆供方事實只寫一次）。
 		// 回 paid 前不改 payment_detail，保留 Core 的查詢前像、入帳與事件恢復。
 		$this->record_query_success( $order, $platform_order_id, $trade_no, $amount, $why );
 		if ( '' !== $hold ) {
-			return YSPaymentReconcileResult::hold( $hold, null, $data );
+			// 寫不進去時已記 CRITICAL，照樣 hold，下一輪再記。
+			YSJkopayLatePaid::keep( $order, $class, $platform_order_id, $trade_no, $currency, $transaction['final_price'] ?? null );
+			$held = YSPaymentReconcileResult::hold( $hold, null, $data );
+			// Core 3.0.6 起：顧客回到本站時這一次查到的是「已付款」，不是「沒有查到結果」，不能開放重付。
+			return method_exists( $held, 'with_observation' ) ? $held->with_observation( [ 'return_state' => 'paid' ] ) : $held;
 		}
 
 		$payment_detail = $this->detail_from_query( $platform_order_id, $trade_no, (int) $amount );
@@ -217,18 +221,10 @@ final class YSJkopayPaymentReconciler implements YSPaymentReconcilerInterface {
 
 	/**
 	 * 查單成功款的金額能不能入帳（與付款成功通知同一套規則，見 YSJkopayWebhookHandler::success_problem()）：
-	 * 目前嘗試要等於凍結金額，訂單金額有小數時另要是訂單金額相鄰的整數元；舊格式號碼照取整比對規則。
+	 * 照取整比對規則核訂單金額，目前嘗試另要等於凍結金額。送出後訂單金額被改時 Core 不會收，在這裡就不判已付款，才留得到紀錄。
 	 */
-	private static function amount_ok( ?int $amount, bool $current, ?int $frozen, mixed $book, bool $fraction ): bool {
-		if ( null === $amount ) {
-			return false;
-		}
-		if ( $current ) {
-			return null !== $frozen && $amount === $frozen
-				&& ( ! $fraction || YSJkopayPaymentAttempt::amount_matches_book( $amount, $book ) );
-		}
-
-		return YSJkopayPaymentAttempt::amount_matches_book( $amount, $book );
+	private static function amount_ok( ?int $amount, bool $current, ?int $frozen, mixed $book ): bool {
+		return YSJkopayPaymentAttempt::amount_matches_book( $amount, $book ) && ( ! $current || $amount === $frozen );
 	}
 
 	/**

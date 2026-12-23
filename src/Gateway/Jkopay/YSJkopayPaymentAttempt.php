@@ -7,14 +7,10 @@
  * match with each others」）；付款未完成前用同號再呼叫 Entry 只會拿回同一個付款網址。
  * 所以這裡把號碼綁在 Core 的付款嘗試上：
  *
- *   - 同一次嘗試（同一把 Core operation key）不論 process_payment() 被呼叫幾次，都導出同一個號碼；
+ *   - 同一次嘗試（同一把 Core operation key）不論 process_payment() 被呼叫幾次，都沿用存下的號碼；
  *   - 新的嘗試一定換新號碼，舊號碼的回呼永遠不會被當成目前這一次。
  *
- * 號碼格式：`YSJ{訂單 ID}A{sha256('ys_jkopay_platform_order_id|'.operation_key) 前 16 碼大寫}`
- *   - 只用 [A-Z0-9]，最長 3+12+1+16＝32 字。Entry 文件上限 60 字；字元集與大小寫規則文件未載（未確認），
- *     採保守的英數字。
- *   - 不含逗號：Inquiry 以逗號分隔多個號碼。
- *   - 回呼可以直接取出訂單 ID，再用付款嘗試身分判斷是不是目前這一次；不需要也不准退回商城單號查詢。
+ * 新付款採訂單編號及嘗試序號。既有的 `YSJ{訂單 ID}A{雜湊}` 仍可辨識及作為格式退路。
  *
  * 歸屬一律在 Core 訂單狀態＋付款明細 CAS 讀到的最新一列上判斷，只看付款嘗試身分，
  * 不用任何時間、transient 或「幾分鐘內算同一次」。
@@ -31,6 +27,7 @@ use YangSheep\Ecommerce\Services\Payment\YSPaymentAttempt;
 use YangSheep\Ecommerce\Services\Payment\YSPaymentDetailResult;
 use YangSheep\Ecommerce\Services\Payment\YSPaymentDetailStore;
 use YangSheep\Ecommerce\Services\Payment\YSPaymentDispatch;
+use YangSheep\Ecommerce\Services\Payment\YSPaymentMerchantTradeNo;
 use YangSheep\Ecommerce\Services\Payment\YSPaymentSettlementPolicy;
 use YangSheep\Ecommerce\Utils\YSLogger;
 use YangSheep\Ecommerce\Utils\YSPriceHelper;
@@ -102,7 +99,7 @@ final class YSJkopayPaymentAttempt {
     /** 閘道 ID（與 YSJkopayGateway::GATEWAY_ID 相同；這裡不載入閘道類別）。 */
     private const GATEWAY_ID = 'ys_ec_jkopay';
 
-    /** 新格式號碼。 */
+    /** 帶可解析訂單 ID 的既有格式。 */
     private const NUMBER_PATTERN = '/^YSJ([1-9][0-9]{0,11})A([0-9A-F]{16})$/D';
 
     /**
@@ -158,13 +155,10 @@ final class YSJkopayPaymentAttempt {
         return 1 === preg_match( self::NUMBER_PATTERN, $number );
     }
 
-    /** 用 Core 付款嘗試記錄導出這次嘗試的號碼；記錄不完整時回空字串。 */
+    /** 從付款嘗試取出實際存下的號碼。 */
     public static function attempt_number( int $order_id, array $attempt ): string {
-        if ( ! self::attempt_is_jkopay( $attempt ) ) {
-            return '';
-        }
-
-        return self::platform_order_id( $order_id, YSPaymentDispatch::operation_key( $order_id, $attempt ) );
+        $stored = $attempt['id'] ?? null;
+        return $order_id > 0 && self::attempt_is_jkopay( $attempt ) && is_string( $stored ) ? $stored : '';
     }
 
     // =========================================================================
@@ -178,24 +172,24 @@ final class YSJkopayPaymentAttempt {
      *
      * @param array<string,mixed> $detail
      * @param object|null         $row          最新訂單列（至少含 gateway_id、payment_method）
-     * @param string              $order_number 只用來辨認升級前的舊格式號碼
+     * @param string              $order_number 舊版呼叫端保留的訂單編號參數
      */
     public static function classify( int $order_id, string $number, array $detail, ?object $row, string $order_number = '' ): string {
+        unset( $order_number );
         if ( $order_id <= 0 || '' === $number ) {
             return self::CLASS_UNKNOWN;
         }
 
         $root = is_string( $detail[ self::NUMBER_KEY ] ?? null ) ? $detail[ self::NUMBER_KEY ] : '';
 
+        if ( self::is_current_binding( $order_id, $number, $detail, $row ) ) {
+            return self::CLASS_CURRENT;
+        }
         if ( self::is_modern( $number ) ) {
             if ( self::parse_order_id( $number ) !== $order_id ) {
                 return self::CLASS_UNKNOWN;
             }
-            if ( self::is_current_binding( $order_id, $number, $detail, $row ) ) {
-                return self::CLASS_CURRENT;
-            }
-
-            return self::number_is_known_old( $order_id, $number, $detail )
+            return self::number_is_known_old( $number, $detail )
                 ? self::CLASS_STALE
                 : self::CLASS_UNKNOWN;
         }
@@ -212,8 +206,7 @@ final class YSJkopayPaymentAttempt {
             return self::CLASS_STALE;
         }
 
-        if ( ( '' !== $order_number && hash_equals( $order_number, $number ) )
-            || self::number_is_known_old( $order_id, $number, $detail ) ) {
+        if ( self::number_is_known_old( $number, $detail ) ) {
             return self::CLASS_STALE;
         }
 
@@ -462,21 +455,23 @@ final class YSJkopayPaymentAttempt {
         array $stale_keys,
         array $bind_columns
     ): array {
-        $number = self::platform_order_id( $order_id, $operation_key );
-        if ( '' === $number || $amount <= 0 ) {
+        $legacy_number = self::platform_order_id( $order_id, $operation_key );
+        if ( '' === $legacy_number || $amount <= 0 ) {
             return [ 'ok' => false, 'number' => '', 'decision' => 'no_attempt_identity', 'outcome' => '' ];
         }
+        $number_api = is_callable( [ YSPaymentMerchantTradeNo::class, 'index_issued_reference' ] );
 
         $result = YSPaymentDetailStore::mutate(
             $order_id,
             static function ( array $detail, int $round, &$decision, ?object $row = null ) use (
                 $order_id,
                 $operation_key,
-                $number,
+                $legacy_number,
                 $amount,
                 $payment_type,
                 $test_mode,
-                $stale_keys
+                $stale_keys,
+                $number_api
             ): ?array {
                 unset( $round );
                 if ( ! self::row_gateway_can_bind( $row ) ) {
@@ -496,12 +491,43 @@ final class YSJkopayPaymentAttempt {
                     return null;
                 }
                 $attempt_id = $attempt['id'] ?? null;
-                if ( ! is_string( $attempt_id ) || ( '' !== $attempt_id && ! hash_equals( $attempt_id, $number ) ) ) {
+                if ( ! is_string( $attempt_id ) ) {
+                    $decision = 'attempt_identity_conflict';
+                    return null;
+                }
+
+                $number           = $legacy_number;
+                $root             = is_string( $detail[ self::NUMBER_KEY ] ?? null ) ? $detail[ self::NUMBER_KEY ] : '';
+                $stored_operation = $detail[ self::OPERATION_KEY ] ?? null;
+                $same_attempt     = '' !== $root && is_string( $stored_operation ) && hash_equals( $stored_operation, $operation_key );
+                $fallback         = '';
+                if ( $same_attempt ) {
+                    $number = $root;
+                } elseif ( '' === $attempt_id && $number_api ) {
+                    $order_number = is_string( $row->order_number ?? null ) ? $row->order_number : '';
+                    $issued_detail = $detail;
+                    $candidate = YSPaymentMerchantTradeNo::for_issue( $issued_detail, $order_number, self::PROVIDER, $operation_key, 50, '-', '_-' );
+                    if ( 1 === preg_match( '/\A[A-Za-z0-9_-]{1,50}\z/D', $candidate ) && ! self::is_modern( $candidate ) && ! hash_equals( $root, $candidate )
+                        && ! self::number_is_known_old( $candidate, $detail ) ) {
+                        $number = $candidate;
+                        $detail = $issued_detail;
+                    } else {
+                        if ( '' === $candidate ) {
+                            $detail = $issued_detail;
+                        }
+                        $fallback = '' === $candidate || self::is_modern( $candidate ) ? 'format' : 'used';
+                    }
+                }
+                if ( '' !== $attempt_id && ! hash_equals( $attempt_id, $number ) ) {
                     $decision = 'attempt_identity_conflict';
                     return null;
                 }
                 if ( array_key_exists( 'mer_trade_no', $detail )
                     && ( ! is_string( $detail['mer_trade_no'] ) || ! hash_equals( $detail['mer_trade_no'], $number ) ) ) {
+                    $decision = 'merchant_trade_no_conflict';
+                    return null;
+                }
+                if ( $number_api && ! YSPaymentMerchantTradeNo::remember( $detail, self::PROVIDER, $operation_key, $number ) ) {
                     $decision = 'merchant_trade_no_conflict';
                     return null;
                 }
@@ -512,7 +538,6 @@ final class YSJkopayPaymentAttempt {
                     return null;
                 }
 
-                $root = is_string( $detail[ self::NUMBER_KEY ] ?? null ) ? $detail[ self::NUMBER_KEY ] : '';
                 if ( '' !== $root && hash_equals( $root, $number ) ) {
                     // 同一次嘗試再次進入：號碼與金額已凍結，不得改額。
                     if ( ! self::amount_equals( $detail[ self::AMOUNT_KEY ] ?? null, $amount )
@@ -557,7 +582,7 @@ final class YSJkopayPaymentAttempt {
                 } else {
                     unset( $detail[ self::ROUNDING_KEY ] );
                 }
-                $decision                         = 'bound';
+                $decision = '' === $fallback ? 'bound' : 'bound_fallback_' . $fallback;
 
                 return $detail;
             },
@@ -565,11 +590,35 @@ final class YSJkopayPaymentAttempt {
             true,
             $bind_columns,
             'pending',
-            [ 'total' ]
+            $number_api ? [ 'total', 'order_number' ] : [ 'total' ]
         );
 
+        $persisted = $result->get_detail();
+        $number = is_array( $persisted ) && is_string( $persisted[ self::NUMBER_KEY ] ?? null )
+            ? $persisted[ self::NUMBER_KEY ]
+            : '';
+        $ok = $result->is_persisted() && '' !== $number;
+        if ( $ok && $number_api && ! YSPaymentMerchantTradeNo::index_issued_reference( $order_id, self::PROVIDER, $number ) ) {
+            return [ 'ok' => false, 'number' => '', 'decision' => 'reference_index_failed', 'outcome' => $result->get_outcome() ];
+        }
+        if ( $ok && 'bound_fallback_format' === $result->get_decision() && is_callable( [ YSPaymentMerchantTradeNo::class, 'record_fallback' ] ) ) {
+            YSPaymentMerchantTradeNo::record_fallback( $order_id, self::PROVIDER );
+        }
+        if ( $ok && 'bound_fallback_used' === $result->get_decision() && is_callable( [ YSOrderAdmin::class, 'log_order_event_once' ] ) ) {
+            try {
+                $recorded = YSOrderAdmin::log_order_event_once( $order_id, 'payment_reference_fallback', self::PROVIDER . ':' . hash( 'sha256', $operation_key ), [
+                    'actor'   => 'system',
+                    'message' => '這個編號曾用於同一張訂單的另一筆街口付款，這次改用街口原有的編號格式。',
+                ] );
+                if ( ! $recorded ) {
+                    YSLogger::warning( 'jkopay', '街口編號回退未能寫入訂單歷程。', [ 'order_id' => $order_id ] );
+                }
+            } catch ( \Throwable $error ) {
+                YSLogger::warning( 'jkopay', '街口編號回退未能寫入訂單歷程。', [ 'order_id' => $order_id ] );
+            }
+        }
         return [
-            'ok'       => $result->is_persisted(),
+            'ok'       => $ok,
             'number'   => $number,
             'decision' => is_scalar( $result->get_decision() ) ? (string) $result->get_decision() : '',
             'outcome'  => $result->get_outcome(),
@@ -793,24 +842,32 @@ final class YSJkopayPaymentAttempt {
     // 內部
     // =========================================================================
 
-    /** 目前嘗試：根層號碼、嘗試 ID、商店單號都是這個號碼，且由 Core 目前嘗試導得出來。 */
+    /** 根層與嘗試紀錄必須同號，並屬於目前的操作。 */
     private static function is_current_binding( int $order_id, string $number, array $detail, ?object $row ): bool {
         $attempt = YSPaymentAttempt::current( $detail );
-        if ( ! self::attempt_is_jkopay( $attempt ) ) {
+        if ( ! hash_equals( self::attempt_number( $order_id, $attempt ), $number )
+            || ! is_string( $detail[ self::NUMBER_KEY ] ?? null ) || ! hash_equals( $detail[ self::NUMBER_KEY ], $number )
+            || ! is_string( $detail['mer_trade_no'] ?? null ) || ! hash_equals( $detail['mer_trade_no'], $number )
+            || ! self::row_gateway_is_jkopay( $row, false ) ) {
             return false;
         }
-        $derived = self::attempt_number( $order_id, $attempt );
-
-        return '' !== $derived
-            && hash_equals( $derived, $number )
-            && is_string( $attempt['id'] ?? null ) && hash_equals( $attempt['id'], $number )
-            && is_string( $detail[ self::NUMBER_KEY ] ?? null ) && hash_equals( $detail[ self::NUMBER_KEY ], $number )
-            && is_string( $detail['mer_trade_no'] ?? null ) && hash_equals( $detail['mer_trade_no'], $number )
-            && self::row_gateway_is_jkopay( $row, false );
+        $operation = YSPaymentDispatch::operation_key( $order_id, $attempt );
+        $stored_operation = $detail[ self::OPERATION_KEY ] ?? null;
+        if ( self::is_modern( $number ) ) {
+            if ( self::parse_order_id( $number ) !== $order_id ) {
+                return false;
+            }
+            return is_string( $stored_operation )
+                ? '' !== $operation && hash_equals( $operation, $stored_operation )
+                : hash_equals( self::platform_order_id( $order_id, $operation ), $number );
+        }
+        $issued = self::issued_numbers( $detail );
+        return '' !== $operation && is_string( $stored_operation ) && hash_equals( $operation, $stored_operation )
+            && null !== $issued && in_array( $number, $issued, true );
     }
 
-    /** 舊嘗試：Core 嘗試歷史導得出、歷史欄位記過、在本訂單的發號清單裡，或已在遲到帳本裡。 */
-    private static function number_is_known_old( int $order_id, string $number, array $detail ): bool {
+    /** 舊嘗試的實際號碼存在歷史、發號清單或遲到帳本。 */
+    private static function number_is_known_old( string $number, array $detail ): bool {
         $history = $detail[ YSPaymentAttempt::HISTORY_KEY ] ?? null;
         if ( is_array( $history ) && array_is_list( $history ) ) {
             foreach ( $history as $entry ) {
@@ -818,15 +875,16 @@ final class YSJkopayPaymentAttempt {
                     continue;
                 }
                 $fields = is_array( $entry['fields'] ?? null ) ? $entry['fields'] : [];
-                foreach ( [ self::NUMBER_KEY, 'mer_trade_no' ] as $key ) {
-                    if ( is_string( $fields[ $key ] ?? null ) && hash_equals( $fields[ $key ], $number ) ) {
-                        return true;
-                    }
+                if ( is_string( $fields[ self::NUMBER_KEY ] ?? null ) && hash_equals( $fields[ self::NUMBER_KEY ], $number ) ) {
+                    return true;
                 }
                 $old_attempt = is_array( $entry['attempt'] ?? null ) ? $entry['attempt'] : [];
-                $derived     = self::attempt_number( $order_id, $old_attempt );
-                if ( '' !== $derived && hash_equals( $derived, $number ) ) {
-                    return true;
+                if ( self::attempt_is_jkopay( $old_attempt ) ) {
+                    foreach ( [ $fields['mer_trade_no'] ?? null, $old_attempt['id'] ?? null ] as $stored ) {
+                        if ( is_string( $stored ) && hash_equals( $stored, $number ) ) {
+                            return true;
+                        }
+                    }
                 }
             }
         }

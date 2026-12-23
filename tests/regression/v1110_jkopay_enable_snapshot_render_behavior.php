@@ -24,7 +24,7 @@ if ( str_contains( file_get_contents( $legacy_template ), "\r\n" ) ) {
 $probe_file = $root . '/tests/Support/unify-a10-render-probe.php';
 
 $render = static function ( string $mode, array $case ) use ( $probe_file, $root, $fixture_path ): array {
-	$command = [ PHP_BINARY, $probe_file, $root, $mode, base64_encode( json_encode( $case, JSON_THROW_ON_ERROR ) ), $fixture_path ];
+	$command = [ PHP_BINARY, '-n', '-d', 'sys_temp_dir=' . ( ini_get( 'sys_temp_dir' ) ?: sys_get_temp_dir() ), $probe_file, $root, $mode, base64_encode( json_encode( $case, JSON_THROW_ON_ERROR ) ), $fixture_path ];
 	$descriptors = [ 0 => [ 'pipe', 'r' ], 1 => [ 'pipe', 'w' ], 2 => [ 'pipe', 'w' ] ];
 	$process = proc_open( $command, $descriptors, $pipes, $root, null, [ 'bypass_shell' => true ] );
 	if ( ! is_resource( $process ) ) {
@@ -53,17 +53,18 @@ foreach ( array_slice( $fixture['cases'], 0, 2 ) as $case ) {
 }
 
 foreach ( [ 'v3-legacy', 'kh' ] as $mode ) {
-	foreach ( [ '0', '1' ] as $enabled ) {
-		// Deliberately give the old key and method layer the opposite state.
+	// The toggle is on only when both the provider and the payment method are on.
+	foreach ( [ [ '1', true, '1' ], [ '1', false, '0' ], [ '0', true, '0' ], [ '0', false, '0' ] ] as [ $provider_on, $method_on, $enabled ] ) {
+		// Deliberately give the old key the opposite state.
 		$other = '0' === $enabled ? '1' : '0';
 		$result = $render( $mode, [
 			'provider_lifecycle' => true,
 			'settings' => [
-				'ys_provider_ys_jkopay_enabled' => $enabled,
+				'ys_provider_ys_jkopay_enabled' => $provider_on,
 				'ys_ec_jkopay_enabled' => $other,
 				'ys_ec_jkopay_test_mode' => '0',
 				'ys_capability_ys_jkopay_payment_enabled' => '1',
-				'ys_methods_payment_state' => json_encode( [ 'ys_ec_jkopay' => [ 'enabled' => '1' === $other ] ], JSON_THROW_ON_ERROR ),
+				'ys_methods_payment_state' => json_encode( [ 'ys_ec_jkopay' => [ 'enabled' => $method_on ] ], JSON_THROW_ON_ERROR ),
 			],
 			'get' => [],
 		] );
@@ -77,7 +78,7 @@ foreach ( [ 'v3-legacy', 'kh' ] as $mode ) {
 		$toggle = $xpath->query( $form . '//input[@name="ys_ec_jkopay_enabled"]' );
 		$snapshot = $xpath->query( $form . '//input[@name="ys_ec_jkopay_enabled_snapshot"]' );
 		$expected_theme = 'kh' === $mode ? [ true, true, true ] : [ true, true, false ];
-		$check( $mode . ' enabled=' . $enabled . ' posts the checkbox snapshot',
+		$check( $mode . ' provider=' . $provider_on . ' method=' . ( $method_on ? '1' : '0' ) . ' shows enabled=' . $enabled . ' and posts the checkbox snapshot',
 			200 === $result['status'] && $expected_theme === $result['predicate_fixture'] && 1 === $xpath->query( $form )->length
 			&& 1 === $toggle->length && 'checkbox' === $toggle->item( 0 )->getAttribute( 'type' )
 			&& ( '1' === $enabled ) === $toggle->item( 0 )->hasAttribute( 'checked' )

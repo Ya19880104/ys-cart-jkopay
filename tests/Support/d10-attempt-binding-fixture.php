@@ -16,7 +16,9 @@ declare( strict_types = 1 );
 namespace {
 	define( 'ABSPATH', __DIR__ . '/' );
 	define( 'YS_ECOMMERCE_TABLE_PREFIX', 'ys_ec_' );
-	define( 'YS_CART_JKOPAY_DIR', __DIR__ . '/' );
+	// 要讀外掛 manifest 的測具先自己定義成外掛根目錄；沒定義的測具不載入核心的供應商開關（沒有 manifest 可讀），照設定值判斷啟用。
+	$GLOBALS['d10_real_lifecycle'] = defined( 'YS_CART_JKOPAY_DIR' );
+	defined( 'YS_CART_JKOPAY_DIR' ) || define( 'YS_CART_JKOPAY_DIR', __DIR__ . '/' );
 
 	final class D10 {
 		public const SECRET     = 'fixture-secret-key-not-real';
@@ -55,7 +57,7 @@ namespace {
 		public static bool $order_update_fail = false;
 		public static array $order_updates = [];
 		/**
-		 * YSOrder::find()／find_by_number() 的讀取故障佇列（終審 M2）：每讀一次取一個；
+		 * YSOrder::find()／find_by_number() 的讀取故障佇列：每讀一次取一個；
 		 * null＝正常、'fail'＝查詢失敗（回 null 並留下 $wpdb->last_error）、'throw'＝丟例外。
 		 *
 		 * @var list<?string>
@@ -71,7 +73,7 @@ namespace {
 		 */
 		public static array $null_cached = [];
 		/**
-		 * R3 窄審 S17：讀到的列也照真 Core 留在請求內快取，forget() 才清；同一行程裡別處直接改 D10::$rows，
+		 * 讀到的列也照真 Core 留在請求內快取，forget() 才清；同一行程裡別處直接改 D10::$rows，
 		 * 沒 forget 的 find() 仍回快取裡的舊列。Core 自己的寫入（composite CAS 贏、整列更新、付款明細 CAS）照真 Core 會 forget。
 		 *
 		 * @var array<int,object>
@@ -97,7 +99,7 @@ namespace {
 		/** @var list<string> */
 		public static array $ip_checks = [];
 		/**
-		 * 續約結算路徑的假 Core（窄核 S-01／M14）：假 YSSubscriptionSettlementTransaction::prepare() 讀快照之前依序呼叫，
+		 * 續約結算路徑的假 Core：假 YSSubscriptionSettlementTransaction::prepare() 讀快照之前依序呼叫，
 		 * 測具在裡面用 d10_other_request() 模擬「Core 分流讀單之後、prepare 讀快照之前」另一個請求重付。
 		 *
 		 * @var list<callable(int):void>
@@ -105,8 +107,16 @@ namespace {
 		public static array $prepare_hooks = [];
 		/** @var list<int> 假 prepare() 被呼叫時的訂單 ID（依序）；有值＝Core 真的走了續約結算路徑。 */
 		public static array $prepare_calls = [];
+		/** @var array<string,mixed> update_option() 寫進來的站台設定；測具直接預放的在 $GLOBALS['d10_options']。 */
+		public static array $options = [];
+		/** 依狀態與付款明細鍵整批找訂單（D10Wpdb::get_col()）的次數；$scan_fail 為 true 時模擬查詢失敗。 */
+		public static int $scans = 0;
+		public static bool $scan_fail = false;
 
 		public static function reset(): void {
+			self::$options = [];
+			self::$scans = 0;
+			self::$scan_fail = false;
 			self::$rows = [];
 			self::$filters = [];
 			self::$fired = [];
@@ -206,6 +216,8 @@ namespace {
 		public string $prefix = 'wp_';
 		public string $last_error = '';
 		public int $insert_id = 0;
+		public bool $reference_writable = true;
+		public array $references = [];
 
 		public function prepare( string $sql, mixed ...$args ): string {
 			if ( 1 === count( $args ) && is_array( $args[0] ) ) {
@@ -249,13 +261,76 @@ namespace {
 			throw new \RuntimeException( 'D10 fixture: unsupported get_var' );
 		}
 
+		public function esc_like( string $text ): string {
+			return addcslashes( $text, '_%\\' );
+		}
+
+		/** 只認一種形狀：SELECT id FROM 訂單表 WHERE status IN ( … ) AND ( payment_detail LIKE … OR … )，LIKE 的值是前後各一個 % 夾住的字。 */
+		public function get_col( string $prepared ): array {
+			$this->last_error = '';
+			++D10::$scans;
+			if ( D10::$scan_fail ) {
+				$this->last_error = 'fixture scan failure';
+				return [];
+			}
+			$query = json_decode( $prepared, true );
+			$sql   = (string) preg_replace( '/\s+/', ' ', (string) ( $query['sql'] ?? '' ) );
+			if ( 1 !== preg_match( '/^SELECT id FROM (\S+) WHERE status IN \( (%s(?:, ?%s)*) \) AND \( (payment_detail LIKE %s(?: OR payment_detail LIKE %s)*) \)$/D', $sql, $m ) || D10::TABLE !== $m[1] ) {
+				throw new \RuntimeException( 'D10 fixture: unsupported get_col: ' . $sql );
+			}
+			$count    = substr_count( $m[2], '%s' );
+			$statuses = array_slice( $query['args'], 0, $count );
+			$needles  = array_map( static fn( string $like ): string => stripslashes( substr( $like, 1, -1 ) ), array_slice( $query['args'], $count ) );
+			$ids      = [];
+			foreach ( D10::$rows as $id => $row ) {
+				foreach ( $needles as $needle ) {
+					if ( in_array( $row['status'], $statuses, true ) && str_contains( (string) $row['payment_detail'], $needle ) ) {
+						$ids[] = (string) $id;
+						break;
+					}
+				}
+			}
+			return $ids;
+		}
+
 		public function get_results( string $prepared, mixed $output = null ): array {
+			$query = json_decode( $prepared, true );
+			if ( str_contains( (string) ( $query['sql'] ?? '' ), 'FROM wp_ys_ec_order_payment_reference_index' ) && ! str_contains( $query['sql'], 'JSON_' ) ) {
+				[ $provider, $number ] = $query['args'];
+				$id = $this->references[ $provider . ':' . $number ] ?? null;
+				return null === $id ? [] : [ (object) ( D10::$rows[ $id ] ?? [] ) ];
+			}
+			if ( str_contains( (string) ( $query['sql'] ?? '' ), '_ys_jkopay_issued_numbers' ) ) {
+				$number = $query['args'][0] ?? null;
+				$matches = [];
+				foreach ( D10::$rows as $id => $row ) {
+					$detail = D10::detail( $id );
+					if ( $number === ( $detail['ys_jkopay_platform_order_id'] ?? null )
+						|| in_array( $number, $detail['_ys_jkopay_issued_numbers'] ?? [], true ) ) {
+						$matches[] = (object) $row;
+					}
+				}
+				return array_slice( $matches, 0, 2 );
+			}
 			throw new \RuntimeException( 'D10 fixture: unsupported get_results' );
 		}
 
 		public function query( string $prepared ): int|false {
 			$this->last_error = '';
 			$p = json_decode( $prepared, true );
+			if ( str_contains( (string) ( $p['sql'] ?? '' ), 'INSERT INTO wp_ys_ec_order_payment_reference_index' )
+				&& str_contains( (string) $p['sql'], 'WHERE id = %d' ) ) {
+				if ( ! $this->reference_writable ) {
+					$this->last_error = 'fixture index write failed';
+					return false;
+				}
+				[ $provider, $number, $id ] = $p['args'];
+				if ( ! \YangSheep\Ecommerce\Services\Payment\YSPaymentMerchantTradeNo::issued( D10::detail( $id ), $provider, $number ) ) {
+					return 0;
+				}
+				$this->references[ $provider . ':' . $number ] ??= $id;
+				return 1;
+			}
 			if ( ! is_array( $p ) || 1 !== preg_match( '/^\s*UPDATE\s+(\S+)\s+SET\s+(.+?)\s+WHERE\s+(.+)$/s', (string) ( $p['sql'] ?? '' ), $m ) || D10::TABLE !== $m[1] ) {
 				throw new \RuntimeException( 'D10 fixture: unsupported write SQL' );
 			}
@@ -395,8 +470,8 @@ namespace {
 	}
 	function remove_action( string $hook, mixed $callback, int $priority = 10 ): bool { return remove_filter( $hook, $callback, $priority ); }
 	function wp_timezone(): DateTimeZone { return new DateTimeZone( 'UTC' ); }
-	function get_option( string $name, mixed $default = false ): mixed { return $default; }
-	function update_option( string $name, mixed $value, mixed $autoload = null ): bool { return true; }
+	function get_option( string $name, mixed $default = false ): mixed { return D10::$options[ $name ] ?? $GLOBALS['d10_options'][ $name ] ?? $default; }
+	function update_option( string $name, mixed $value, mixed $autoload = null ): bool { D10::$options[ $name ] = $value; return true; }
 	function get_transient( string $name ): mixed { return false; }
 	function set_transient( string $name, mixed $value, int $ttl = 0 ): bool { return true; }
 	function delete_transient( string $name ): bool { return true; }
@@ -498,7 +573,7 @@ namespace {
 			if ( $next instanceof WP_Error ) {
 				return $next;
 			}
-			// ADD2（審查 O-3）：'raw' 是原文回應（例如 final_price 寫成 JSON 浮點數 500.0），照原文回、不再 json_encode。
+			// 'raw' 是原文回應（例如 final_price 寫成 JSON 浮點數 500.0），照原文回、不再 json_encode。
 			$body = is_string( $next['raw'] ?? null ) ? $next['raw'] : json_encode( $next['body'] );
 			return [ 'response' => [ 'code' => (int) ( $next['code'] ?? 200 ) ], 'body' => $body ];
 		}
@@ -533,6 +608,21 @@ namespace YangSheep\Ecommerce\Models {
 				}
 			}
 		}
+		public static function find_checked( int $id ): array {
+			global $wpdb;
+			if ( false === ( $wpdb->ready ?? true ) ) {
+				return [ 'status' => 'error' ];
+			}
+			self::forget( $id );
+			try {
+				$row = self::find( $id );
+			} catch ( \Throwable $error ) {
+				return [ 'status' => 'error', 'error' => $error->getMessage() ];
+			}
+			return '' !== $wpdb->last_error
+				? [ 'status' => 'error', 'error' => $wpdb->last_error ]
+				: ( null === $row ? [ 'status' => 'missing' ] : [ 'status' => 'found', 'order' => $row ] );
+		}
 		private static function find_uncached( int $id ): ?object {
 			if ( isset( \D10::$null_cached[ $id ] ) ) {
 				// 真 Core：快取裡是 null 就直接回 null，不查詢（last_error 不變）。
@@ -563,7 +653,7 @@ namespace YangSheep\Ecommerce\Models {
 			return self::read_row( 'find_by_number', $number, $found );
 		}
 		/**
-		 * 讀單替身（終審 M2）：照真 Core 的讀法（$wpdb->get_row 每句查詢先重設 last_error），
+		 * 讀單替身：照真 Core 的讀法（$wpdb->get_row 每句查詢先重設 last_error），
 		 * 再依 D10::$read_faults 注入故障：'fail'＝查詢失敗回 null 並留下 last_error，'throw'＝丟例外。
 		 */
 		private static function read_row( string $via, string $key, int $id ): ?object {
@@ -667,12 +757,12 @@ namespace YangSheep\Ecommerce\Utils {
 			\D10::$logs[] = [ 'level' => $level, 'channel' => (string) ( $args[0] ?? '' ), 'message' => (string) ( $args[1] ?? '' ), 'context' => $args[2] ?? [] ];
 		}
 	}
-	// ADD2：$GLOBALS['d10_no_price_helper'] 為 true 時不定義（模擬讀不到進位設定的舊 Core，見 d10r5_rounding_fallback_behavior）。
+	// $GLOBALS['d10_no_price_helper'] 為 true 時不定義（模擬讀不到進位設定的舊 Core，見 d10r5_rounding_fallback_behavior）。
 	if ( empty( $GLOBALS['d10_no_price_helper'] ) ) {
 		class YSPriceHelper {
 			/**
 			 * 照真 Core 的簽名與行為（src/Utils/YSPriceHelper.php：round( float ): int）：依設定 price_rounding
-			 * 取整，floor（預設）／ceil／round。舊替身回兩位小數的浮點數，讓結帳頁小數判斷在替身下假綠（終審 M1）。
+			 * 取整，floor（預設）／ceil／round。舊替身回兩位小數的浮點數，讓結帳頁小數判斷在替身下假綠。
 			 */
 			public static function round( float $value ): int {
 				return match ( self::get_rounding_mode() ) {
@@ -766,21 +856,24 @@ namespace YangSheep\Ecommerce\Services\Payment {
 		public static function run( mixed ...$args ): array { return [ 'failed' => 0 ]; }
 	}
 
-	class YSPaymentSettlementPolicy {
-		public const CLOSED_UNPAID_STATUSES = [ 'cancelled', 'failed', 'timeout', 'abnormal', 'trash', 'refunded' ];
-		public static function notify_paid_after_close( int $order_id, string $source, string $transaction, array $facts = [] ): bool {
-			if ( $order_id <= 0 || '' === trim( $transaction ) ) {
-				return false;
+	// $GLOBALS['d10_core_settlement_policy'] 為 true 時不定義替身，用 Core 原始碼（測具自己備妥店家信替身，見 v1111_unpaid_redirect_reopen_behavior）。
+	if ( empty( $GLOBALS['d10_core_settlement_policy'] ) ) {
+		class YSPaymentSettlementPolicy {
+			public const CLOSED_UNPAID_STATUSES = [ 'cancelled', 'failed', 'timeout', 'abnormal', 'trash', 'refunded' ];
+			public static function notify_paid_after_close( int $order_id, string $source, string $transaction, array $facts = [] ): bool {
+				if ( $order_id <= 0 || '' === trim( $transaction ) ) {
+					return false;
+				}
+				$key = $order_id . '|' . hash( 'sha256', $source . '|' . $transaction );
+				if ( isset( \D10::$notice_keys[ $key ] ) ) {
+					return false;
+				}
+				\D10::$notice_keys[ $key ] = true;
+				\D10::$notices[] = [ 'order_id' => $order_id, 'source' => $source, 'transaction' => $transaction, 'facts' => $facts ];
+				return true;
 			}
-			$key = $order_id . '|' . hash( 'sha256', $source . '|' . $transaction );
-			if ( isset( \D10::$notice_keys[ $key ] ) ) {
-				return false;
-			}
-			\D10::$notice_keys[ $key ] = true;
-			\D10::$notices[] = [ 'order_id' => $order_id, 'source' => $source, 'transaction' => $transaction, 'facts' => $facts ];
-			return true;
+			public static function notify_unpaid_after_processing( mixed ...$args ): bool { return false; }
 		}
-		public static function notify_unpaid_after_processing( mixed ...$args ): bool { return false; }
 	}
 }
 
@@ -793,7 +886,7 @@ namespace YangSheep\YSCartJkopay\Gateway\Jkopay {
 
 namespace YangSheep\Ecommerce\Services\Subscription {
 	/*
-	 * 續約結算路徑的假 Core（窄核 S-01／M14）。
+	 * 續約結算路徑的假 Core。
 	 *
 	 * Core 3.0.2.1 的 YSPaymentLifecycleService::transition_to() 先 forget、再 YSOrder::find() 讀一次分流用的列；
 	 * 這張列是續訂單、而且帶結算契約時，轉進 settle_owned_renewal_payment()。那條路的
@@ -880,6 +973,22 @@ namespace {
 	D10::$plugin_root = rtrim( (string) ( $GLOBALS['d10_plugin_root'] ?? '' ), '/\\' );
 	D10::reset();
 
+	// 以指定核心樹載入核心依賴，原有舊格式測具仍在沒有新編號 API 的環境跑。
+	spl_autoload_register( static function ( string $class ): void {
+		$prefix = 'YangSheep\\Ecommerce\\';
+		if ( ! str_starts_with( $class, $prefix ) || $prefix . 'Services\\Payment\\YSPaymentMerchantTradeNo' === $class ) {
+			return;
+		}
+		if ( ( $prefix . 'Core\\Provider\\YSProviderLifecycleState' === $class && empty( $GLOBALS['d10_real_lifecycle'] ) )
+			|| ( $prefix . 'Utils\\YSPriceHelper' === $class && ! empty( $GLOBALS['d10_no_price_helper'] ) ) ) {
+			return;
+		}
+		$path = D10::$core_root . '/src/' . str_replace( '\\', '/', substr( $class, strlen( $prefix ) ) ) . '.php';
+		if ( is_file( $path ) ) {
+			require_once $path;
+		}
+	} );
+
 	// Core 版本常數（外掛的最低 Core 條件讀它）：預設照 Core 匯出的 ys-cart.php；
 	// 測具可用 $GLOBALS['d10_core_version'] 模擬舊 Core（常數一個行程只能定義一次）；設成 false＝模擬沒有版本常數。
 	if ( ! defined( 'YS_ECOMMERCE_VERSION' ) && false !== ( $GLOBALS['d10_core_version'] ?? null ) ) {
@@ -923,11 +1032,14 @@ namespace {
 		'src/Gateway/Jkopay/YSJkopayStatus.php',
 		'src/Gateway/Jkopay/YSJkopayPaymentObservation.php',
 		'src/Gateway/Jkopay/YSJkopayDuplicatePayment.php',
+		'src/Gateway/Jkopay/YSJkopayLatePaid.php',
 		'src/Gateway/Jkopay/YSJkopayWebhookHandler.php',
 		'src/Gateway/Jkopay/YSJkopayClient.php',
 		'src/Gateway/Jkopay/YSJkopayGateway.php',
 		'src/Gateway/Jkopay/YSJkopayPaymentReconciler.php',
 		'src/Api/YSJkopayCallbackController.php',
+		// init() 掛回跳網域 filter 時，這裡的 add_filter 替身要求 callable，類別要先在（舊樹沒有這個檔就跳過）。
+		'src/Analytics/YSJkopayOrderSourceReturnHosts.php',
 		'src/Plugin.php',
 	] as $d10_rel ) {
 		if ( is_file( D10::$plugin_root . '/' . $d10_rel ) ) {

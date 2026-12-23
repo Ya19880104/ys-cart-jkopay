@@ -3,7 +3,7 @@
  * D10：重付時 platform_order_id 跟著付款嘗試走、回呼先核嘗試與金額再寫（行為測具）。
  *
  * 用法：
- *   php -n -d sys_temp_dir=G:/tmp tests/regression/d10_attempt_binding_behavior.php \
+ *   php -n -d sys_temp_dir=<暫存目錄> tests/regression/d10_attempt_binding_behavior.php \
  *       --core-root=<Core 31563cc8 匯出> [--plugin-root=<外掛樹，預設本 repo>]
  *
  * 沒帶 --core-root（或找不到 Core 類別）時印 SKIP 並以 0 結束：Core 不在本 repo 內。
@@ -438,9 +438,10 @@ d10_cell( 'S5 跨站與格式不合的號碼', static function (): void {
 	d10_pay( 16, $b );
 	$r      = d10_callback( d10_tx( 'YS202612020016', 0, 'TL16', '500' ) );
 	$ledger = D10::ledger( 16 );
-	// 合併整合（晚到成功照流程）：商城單號＝升級前的舊格式號碼，判成這張單的舊嘗試；金額等於訂單金額就交 Core 入帳。
-	d10_check( 'S5 目前是新格式號碼時用商城單號回呼：判舊嘗試、入帳一次、不記帳、目前號碼不變',
-		200 === $r->get_status() && 'processing' === D10::status( 16 ) && 1 === D10::paid_transitions( 16 ) && [] === $ledger
+	// 商城單號可找到訂單，只有曾儲存為街口付款編號時才能入帳。
+	d10_check( 'S5 未送過的商城單號只留待核事件，目前號碼與待付款狀態不變',
+		200 === $r->get_status() && 'recorded_unsettled' === d10_action( $r ) && 'pending' === D10::status( 16 )
+		&& 0 === D10::paid_transitions( 16 ) && [] === $ledger
 		&& ( D10::detail( 16 )['ys_jkopay_platform_order_id'] ?? null ) === d10_sent( 1 ) );
 
 	foreach ( [

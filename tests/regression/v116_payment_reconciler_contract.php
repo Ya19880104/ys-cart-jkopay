@@ -48,7 +48,7 @@ v116_check(
 		&& str_contains($plugin, '$registry->register( new YSJkopayPaymentReconciler( $client ) );')
 );
 
-// CTRL1015-ADDON-NOTIFY-UNGATE-1121：對帳器只看憑證，不看供應商、能力、方式開關（方式關掉後舊單仍要能補查）。
+// 對帳器只看憑證，不看供應商、能力、方式開關（方式關掉後舊單仍要能補查）。
 preg_match('/public function register_payment_reconciler\(.*?\n\t}\n/s', $plugin, $v116_register);
 $v116_register = (string) ($v116_register[0] ?? '');
 v116_check(

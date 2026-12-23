@@ -1,6 +1,6 @@
 <?php
 /**
- * 街口付款通知 controller 的重送判斷（終審 R4：「拿掉重送判斷時要紅」）。
+ * 街口付款通知 controller 的重送判斷（拿掉重送判斷時要紅）。
  *
  * handler 換成替身，直接回測格指定的結果或丟例外，只看 controller 怎麼回街口：
  * 只有 handler 明確回 success=true，或 success=false 且 retryable 嚴格為 false，才回 200；

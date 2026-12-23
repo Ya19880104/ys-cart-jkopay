@@ -26,7 +26,7 @@ namespace {
             [ 'case' => 'compatibility-class-file', 'pass' => is_file( $jko123_root . '/src/YSCoreCompatibility.php' ) && ! is_file( $jko123_root . '/src/CoreCompatibility.php' ), 'assertions' => 2 ],
         ];
         foreach ( $jko123_cases as $case ) {
-            $command = [ PHP_BINARY, '-n', '-d', 'sys_temp_dir=G:/tmp', __FILE__, '--case=' . $case, '--source-root=' . $jko123_root ];
+            $command = [ PHP_BINARY, '-n', '-d', 'sys_temp_dir=' . ( ini_get( 'sys_temp_dir' ) ?: sys_get_temp_dir() ), __FILE__, '--case=' . $case, '--source-root=' . $jko123_root ];
             $pipes = [];
             $process = proc_open( $command, [ 0 => [ 'pipe', 'r' ], 1 => [ 'pipe', 'w' ], 2 => [ 'pipe', 'w' ] ], $pipes, null, null, [ 'bypass_shell' => true ] );
             if ( ! is_resource( $process ) ) { $rows[] = [ 'case' => $case, 'pass' => false, 'error' => 'child could not start' ]; continue; }
@@ -119,6 +119,7 @@ namespace YangSheep\Ecommerce\Gateways {
 namespace YangSheep\Ecommerce\Core\Provider {
     final class YSProviderLifecycleState {
         public static function is_method_enabled( string $domain, string $id, ?array $manifest = null ): bool { return true; }
+        public static function is_capability_enabled( string $id, string $domain, ?array $manifest = null ): bool { return true; }
         public static function is_provider_enabled( string $id, ?array $manifest = null ): bool { return true; }
     }
 }

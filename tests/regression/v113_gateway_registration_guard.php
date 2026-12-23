@@ -1,6 +1,8 @@
 <?php
 /**
- * v1.1.4 regression: disabled JKoPay must not register as a checkout gateway.
+ * v1.1.4 regression: disabled JKoPay must not be selectable at checkout.
+ * Since 1.1.11 it stays registered while credentials exist (refunds of earlier orders);
+ * the checkout list itself is covered by v1111_refund_after_disable_behavior.
  */
 
 declare( strict_types = 1 );
@@ -48,15 +50,15 @@ v113_check(
 );
 
 v113_check(
-	'checkout gateway registration is guarded by the enabled setting',
-	(bool) preg_match( '/function\s+register_gateway\s*\([^)]*\)\s*:\s*void\s*\{[^}]*YSGatewayRegistry::class[^}]*\&\&\s*\$this->is_payment_enabled\(\)[^}]*YSGatewayRegistry::register/s', $plugin )
+	'gateway registration needs the enabled setting, or saved credentials so that earlier orders can still be refunded',
+	(bool) preg_match( '/function\s+register_gateway\s*\([^)]*\)\s*:\s*void\s*\{[^}]*YSGatewayRegistry::class[^}]*\&\&\s*\(\s*\$this->is_payment_enabled\(\)\s*\|\|\s*\(\s*new\s+YSJkopayClient\(\)\s*\)->is_configured\(\)\s*\)[^}]*YSGatewayRegistry::register/s', $plugin )
 );
 
 v113_check(
-	'enabled guard uses provider lifecycle method state with legacy fallback',
+	'enabled guard uses provider lifecycle state with legacy fallback',
 	str_contains( $plugin, 'function is_payment_enabled()' )
 		&& str_contains( $plugin, 'YSProviderLifecycleState' )
-		&& str_contains( $plugin, "is_method_enabled( 'payment', YSJkopayGateway::GATEWAY_ID" )
+		&& str_contains( $plugin, "is_capability_enabled( 'ys_jkopay', 'payment', self::manifest() )" )
 		&& str_contains( $plugin, "get_setting( 'ys_ec_jkopay_enabled', '0' )" )
 		&& str_contains( $plugin, "return '1' ===" )
 );
@@ -72,7 +74,7 @@ v113_check(
 $mirror_ok = true;
 $mirror_trace = [];
 foreach ( [ 'modern-no-fresh', 'modern-false', 'legacy-void', 'legacy-void-disable', 'legacy-true-disable', 'absent-methods' ] as $case ) {
-	$command = [ PHP_BINARY, '-n', '-d', 'sys_temp_dir=G:/tmp', __DIR__ . '/provider_lifecycle_settings_contract.php', '--source=' . $root . '/src/Gateway/Jkopay/YSJkopaySettings.php', '--case=' . $case ];
+	$command = [ PHP_BINARY, '-n', '-d', 'sys_temp_dir=' . ( ini_get( 'sys_temp_dir' ) ?: sys_get_temp_dir() ), __DIR__ . '/provider_lifecycle_settings_contract.php', '--source=' . $root . '/src/Gateway/Jkopay/YSJkopaySettings.php', '--case=' . $case ];
 	$process = proc_open( $command, [ 0 => [ 'pipe', 'r' ], 1 => [ 'pipe', 'w' ], 2 => [ 'pipe', 'w' ] ], $pipes, $root );
 	if ( ! is_resource( $process ) ) {
 		$mirror_ok = false;

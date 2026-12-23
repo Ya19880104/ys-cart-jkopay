@@ -1,18 +1,18 @@
 <?php
 /**
- * 主控裁定 CTRL1015-JKOPAY-D10-R2-RULINGS-1203 Q1／Q2：核心低於街口的最低版本時，街口設定頁顯示版本提示。
+ * 核心低於街口的最低版本時，街口設定頁顯示版本提示。
  *
  *   - 核心低於 2.69.9、或版本字串讀不出來時，設定頁在最前面顯示一則
  *     「需要 YS CART 2.69.9 以上，目前版本無法使用街口支付」；
  *   - 提示用核心的提示元件輸出（舊頁身分 class ysca-notice、重做頁 alert-warning），不帶行內樣式；
- *   - 核心達標時不顯示，舊頁也不多出任何空白（與加提示前逐位元組相同，R2 終審 S5）；沒有後台權限時什麼都不輸出；
+ *   - 核心達標時不顯示，舊頁也不多出任何空白（與加提示前逐位元組相同）；沒有後台權限時什麼都不輸出；
  *   - 版本不足時頁面不出現「尚未完成設定／設定不完整」這類字樣（只講版本這個真正的原因）。
  *
  * 三種畫面都跑：核心 2.x 的舊頁（core2）、V3 核心但不是重做頁（v3-legacy）、V3 重做頁（kh）。
  * 用 A10 的離線呈現探針（tests/Support/unify-a10-render-probe.php），每個案例一個子行程，
  * 版本由案例的 core_version 指定。
  *
- * 用法：YS_CART_CORE_ROOT=<Core 匯出> php -n -d sys_temp_dir=G:/tmp tests/regression/d10r2_settings_core_hint_behavior.php
+ * 用法：YS_CART_CORE_ROOT=<Core 匯出> php -n -d sys_temp_dir=<暫存目錄> tests/regression/d10r2_settings_core_hint_behavior.php
  */
 
 declare( strict_types = 1 );
@@ -24,7 +24,7 @@ if ( ! is_string( $core ) || ! is_file( $core . '/tests/Support/src-autoload.php
 	exit( 2 );
 }
 
-/** 主控裁定的提示文字：測具自己寫死，不讀外掛常數。 */
+/** 規格定的提示文字：測具自己寫死，不讀外掛常數。 */
 const SH_HINT = '需要 YS CART 2.69.9 以上，目前版本無法使用街口支付';
 
 $fixture_path = $root . '/tests/fixtures/unify-a10/legacy.json';
@@ -103,16 +103,35 @@ $versions = [
 $modes = [ 'core2' => '核心 2.x 舊頁', 'v3-legacy' => 'V3 一般頁', 'kh' => 'V3 重做頁' ];
 
 /**
- * D10 R3（R2 終審 S5）：核心達標時，舊頁要跟加版本提示之前逐位元組相同（不多空白）。
+ * 核心達標時，舊頁要跟加版本提示之前逐位元組相同（不多空白）。
  * 釘值取自加提示前的父版 legacy.json（git show a2606a96^:tests/fixtures/unify-a10/legacy.json）。
- * D10 R4（主控裁定 16）：測試模式說明的主機改成官方文件的 test-onlinepay.jkopay.app；比對前把新主機換回
- * 舊字 uat-api.jkopay.com，其餘位元組仍要與加提示前完全相同（另核頁面裡只有新主機、沒有舊字）。
+ * 頁面不寫街口的主機（主機寫在 README），另核頁面裡沒有新、舊兩個主機。
+ * 1.1.11 重釘（2026-12-16，核心 651b29ee）：核心 3.0.6 編號統一在設定頁加了
+ * 「編號統一需要核心 3.0.6，目前沿用舊格式。」（`<p class="description">`，+84 bytes、不加換行）；後來拿掉，見最後一段。
+ * 新釘值在 core2、v3-legacy 與 2.69.9、3.0.2.1 四種組合都相同；拿掉這一行後回到原釘值
+ * empty 4b87ca5550786b2242f379b8a01a337e562e1b64d75be0ff973e71824e85cf38／7012、
+ * configured a37577d8954773f90b0387daf442bf215e0bb89250ead229dcbb9afe4003949f／9494（版本提示本身仍不得多出任何位元組）。
+ * 執行環境改成並排兩個選項後重封：上一版釘值是 4b87ca55…／7012（empty）、a37577d8…／9494（configured）；
+ * 新值的算法是把改後舊頁的執行環境那一格與頂部提示句換回改前內容，要與上一版釘值逐位元組相同，才採用改後的雜湊與長度。
+ * 再重封一次（同一次改動）：頂部跟灰字同句的測試模式提示刪掉、灰字帶 id、選到測試時測試選項串 aria-describedby。
+ * 上一版釘值是 922a3a21…／7506（empty）、e3ba62e6…／10197（configured）；拿掉 aria-describedby 與灰字 id 後，
+ * 跟上一版只差一段被刪掉的內容，且那段只是空白或空白加頂部提示，才採用改後的雜湊與長度。
+ * 上線前改選正式的提醒併進測試灰字（選正式時不出現）後重封：上一版釘值是 e838ad64…／7501（empty）、630a8504…／9961（configured）；
+ * 改後要等於上一版剛好做三處修改（群組的 aria-describedby 拿掉、常駐提醒那一段刪掉、測試時灰字後面接上提醒），四種組合一致，才採用改後的雜湊與長度。
+ * 設定已儲存改走核心浮出通知後重封 configured（只有它帶 ys_ec_jkopay_saved=1）：上一版釘值是 0a566f22…／9783；改後要等於上一版把成功提示外框
+ * （含後面那行縮排）剛好一次換成一個隱藏的浮出通知元素，四種組合一致，才採用改後的雜湊與長度；empty 不變。
+ * 併入編號統一後重封（兩邊的改動合在一起）：上一版釘值是 d463c0b6…／7225（empty）、619b42c9…／9791（configured）；
+ * 改後要等於上一版在同一個位置多出編號統一那一行（+84 bytes、不加換行），拿掉那一行後與上一版逐位元組相同，四種組合一致，才採用改後的雜湊與長度。
+ * 設定頁改用店家看得懂的字後重封：上一版釘值是 e0edd1cf…／7309（empty）、5f8dd91a…／9875（configured）；
+ * 改後要等於上一版只把那幾句換成新字，其餘位元組相同，才採用改後的雜湊與長度。上一版以前比對前把新主機換回舊主機，現在頁面沒有主機，直接比對。
+ * 拿掉兩處重複的說明後重封：上一版釘值是 f7dcd62c…／7226（empty）、aa9841a4…／9527（configured）；
+ * 改後要等於上一版拿掉編號統一那一行、拿掉金鑰已設定時輸入框下面那一段（還沒設定時的說明改寫在同一行），其餘位元組相同，才採用改後的雜湊與長度。
  */
-const SH_R4_HOST_NEW = 'test-onlinepay.jkopay.app';
-const SH_R4_HOST_OLD = 'uat-api.jkopay.com';
+const SH_JKO_HOST_NEW = 'test-onlinepay.jkopay.app';
+const SH_JKO_HOST_OLD = 'uat-api.jkopay.com';
 const SH_PREHINT_PINS = [
-	'empty'      => [ '4b87ca5550786b2242f379b8a01a337e562e1b64d75be0ff973e71824e85cf38', 7012 ],
-	'configured' => [ 'a37577d8954773f90b0387daf442bf215e0bb89250ead229dcbb9afe4003949f', 9494 ],
+	'empty'      => [ '8b0d40b274a3028945d2dd733a66d9085b32da279b2d397109e2fa48d6fa3022', 7028 ],
+	'configured' => [ '48e8b8dc0affda90c14c4cb188e20830efe15c91a9d5c513e4ede6e10f155e7b', 8857 ],
 ];
 
 foreach ( [ 'empty', 'configured' ] as $case_id ) {
@@ -129,10 +148,9 @@ foreach ( [ 'empty', 'configured' ] as $case_id ) {
 				$check( $label . '：達標，不顯示版本提示', 200 === $result['status'] && [] === $boxes && ! str_contains( (string) $result['html'], '目前版本無法使用街口支付' ) );
 				if ( 'kh' !== $mode ) {
 					$html  = (string) $result['html'];
-					$prior = str_replace( SH_R4_HOST_NEW, SH_R4_HOST_OLD, $html );
-					$check( $label . '：達標，舊頁與加提示前逐位元組相同（沒有多出的空白；主機字換回舊字後比對）',
-						SH_PREHINT_PINS[ $case_id ][0] === hash( 'sha256', $prior ) && SH_PREHINT_PINS[ $case_id ][1] === strlen( $prior )
-						&& str_contains( $html, SH_R4_HOST_NEW ) && ! str_contains( $html, SH_R4_HOST_OLD ) );
+					$check( $label . '：達標，舊頁與釘值逐位元組相同（沒有多出的空白），頁面不寫街口的主機',
+						SH_PREHINT_PINS[ $case_id ][0] === hash( 'sha256', $html ) && SH_PREHINT_PINS[ $case_id ][1] === strlen( $html )
+						&& ! str_contains( $html, SH_JKO_HOST_NEW ) && ! str_contains( $html, SH_JKO_HOST_OLD ) );
 				}
 				continue;
 			}

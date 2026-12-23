@@ -2,7 +2,7 @@
 /** Finite host fixture. Loads exact Core lifecycle source via --core-file; no DB or HTTP. */
 /**
  * Settings save behaviour against isolated, stateful Core API doubles.
- * Run only with php -n -d sys_temp_dir=G:/tmp; children retain both arguments.
+ * Run only with php -n -d sys_temp_dir=<暫存目錄>; children retain both arguments.
  * --source=<path> permits the same assertions against an immutable base or mutant.
  * This proves add-on control flow; it does not run WordPress, HTTP or a database.
  */
@@ -187,7 +187,7 @@ namespace {
         JkoTrace::$fail_keys = match( $case ) { 'real-provider-false' => [ 'ys_provider_ys_jkopay_enabled' ], 'real-mirror-false' => [ 'ys_ec_jkopay_enabled' ], default => [] };
         require $core_file;
     } elseif ( 'absent-success' !== $case ) {
-        $common = 'public static function get_methods_state(string $d, bool $fresh=false): array { \JkoTrace::$calls[] = [$fresh ? "fresh-methods" : "read",$d]; return \JkoTrace::$state; } public static function is_provider_enabled(string $p, ?array $m=null, bool $fresh=false): bool { \JkoTrace::$calls[] = [$fresh ? "fresh-provider" : "provider-read",$p]; return \JkoTrace::$provider_enabled; }';
+        $common = 'public static function get_methods_state(string $d, bool $fresh=false): array { \JkoTrace::$calls[] = [$fresh ? "fresh-methods" : "read",$d]; return \JkoTrace::$state; } public static function is_provider_enabled(string $p, ?array $m=null, bool $fresh=false): bool { \JkoTrace::$calls[] = [$fresh ? "fresh-provider" : "provider-read",$p]; return \JkoTrace::$provider_enabled; } public static function is_method_enabled(string $d, string $m, ?array $manifest=null, bool $fresh=false): bool { return \JkoTrace::$provider_enabled && true === (\JkoTrace::$state[$m]["enabled"] ?? null); }';
         if ( $legacy_void || $legacy_null ) {
             $return_type = $legacy_void ? ': void' : '';
             $methods = 'public static function update_methods_state(string $d,array $s)' . $return_type . ' { \JkoTrace::legacy($d,$s); }';
@@ -240,7 +240,8 @@ namespace {
             $check( '0' === ($query['ys_ec_jkopay_saved'] ?? null) && 'provider_lifecycle_save_failed' === ($query['ys_ec_jkopay_error'] ?? null), 'failure cannot redirect as saved', $query );
             foreach ( $before_options as $key => $value ) { $check( $value === JkoTrace::$options[$key], 'failure preserves ' . $key ); }
         } else {
-            $check( '1' === ($query['ys_ec_jkopay_saved'] ?? null) && ! isset( $query['ys_ec_jkopay_error'] ), 'success removes stale error', $query );
+            // 關閉之後設定頁不登記：回供應商管理頁。
+            $check( ($disable ? [ 'page' => 'ys-ec-providers', 'ys_ec_provider_updated' => '1', 'ys_ec_jkopay_disabled' => '1' ] : [ 'page' => 'ys-provider-jkopay', 'ys_ec_jkopay_saved' => '1' ]) === $query, 'success returns to a page that still exists and removes stale error', $query );
             $check( 7 === count( JkoTrace::$writes ), 'successful save performs seven addon option writes', JkoTrace::$writes );
             $check( ($disable ? '0' : '1') === JkoTrace::$options['ys_ec_jkopay_enabled'], 'own enabled option follows POST' );
         }
@@ -261,10 +262,11 @@ namespace {
             $check( realpath( (string) (new \ReflectionClass('YangSheep\\Ecommerce\\Core\\Provider\\YSProviderLifecycleState'))->getFileName() ) === realpath( $core_file ), 'actual lifecycle class loaded from supplied blob' );
         } elseif ( 'absent-success' !== $case ) {
             $check( $before_state['foreign'] === JkoTrace::$state['foreign'] && $before_state['odd'] === JkoTrace::$state['odd'], 'synthetic legacy path preserves unrelated state' );
-            if ( ! $failed ) { $check( ! $disable === JkoTrace::$state['ys_ec_jkopay']['enabled'] && ! $disable === JkoTrace::$provider_enabled, 'successful method and provider reflect checkbox' ); }
+            // 關閉只關供應商，付款方式那一列留著。
+            if ( ! $failed ) { $check( true === JkoTrace::$state['ys_ec_jkopay']['enabled'] && ! $disable === JkoTrace::$provider_enabled, 'provider reflects checkbox, method is on after enabling and stays on after closing' ); }
             if ( $legacy_void || $legacy_null ) {
                 $names = array_column( JkoTrace::$calls, 0 );
-                $check( in_array( 'fresh-methods', $names, true ), 'void/null method always has fresh readback' );
+                $check( $disable ? [] === array_intersect( [ 'read', 'fresh-methods', 'legacy' ], $names ) : in_array( 'fresh-methods', $names, true ), 'void/null method write always has fresh readback; closing does not touch methods' );
                 $method_failed = in_array( $case, [ 'legacy-void-method-silent', 'legacy-null-method-silent' ], true );
                 $check( $method_failed ? ! in_array( 'provider', $names, true ) : in_array( 'fresh-provider', $names, true ), 'provider follows verified method and null requires fresh verification' );
             }

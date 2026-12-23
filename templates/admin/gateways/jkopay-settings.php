@@ -64,20 +64,15 @@ $core_requirement_notice = isset( $core_requirement_notice ) && is_string( $core
         }
         ?>
 
-    <?php endif; ?><?php if ( $saved ) : ?>
+    <?php endif; ?><?php if ( $saved ) : ?><?php if ( class_exists( YSAdminNoticePartial::class ) && method_exists( YSAdminNoticePartial::class, 'feedback' ) ) : ?><?php
+        // 存檔成功只交給核心的右下浮出通知（YS CART 3.0.5 起），帶結果參數讓重新整理不再跳；
+        // 核心沒有浮出通知時照舊用 WordPress 提示外框（下面那段原樣保留，畫出來的位元組不變）。
+        YSAdminNoticePartial::feedback( [ 'text' => __( '街口支付設定已儲存。', 'ys-cart' ), 'tone' => 'success', 'query_keys' => [ 'ys_ec_jkopay_saved' ] ] );
+        ?><?php else : ?>
         <div class="notice notice-success is-dismissible">
             <p><?php esc_html_e( '街口支付設定已儲存。', 'ys-cart' ); ?></p>
         </div>
-    <?php endif; ?>
-
-    <?php if ( '1' === $test_mode && '1' === $enabled ) : ?>
-        <div class="notice notice-warning">
-            <p>
-                <strong><?php esc_html_e( '目前為測試（UAT）模式：', 'ys-cart' ); ?></strong>
-                <?php esc_html_e( '所有交易都送往 test-onlinepay.jkopay.app，不會產生真實扣款。正式上線前請取消勾選「測試模式」。', 'ys-cart' ); ?>
-            </p>
-        </div>
-    <?php endif; ?>
+    <?php endif; ?><?php endif; ?>
 
     <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="ysca-surface ysca-card ysca-card--soft">
         <?php
@@ -105,22 +100,28 @@ $core_requirement_notice = isset( $core_requirement_notice ) && is_string( $core
             </div>
 
             <div class="ysca-field">
-                    <label class="ysca-field__label" for="ys_ec_jkopay_test_mode"><?php esc_html_e( '測試模式（UAT）', 'ys-cart' ); ?></label>
-                    <label class="ysca-checkbox-line">
-                        <input type="checkbox"
-                            id="ys_ec_jkopay_test_mode"
+                    <span class="ysca-field__label" id="ys_ec_jkopay_test_mode-label"><?php esc_html_e( '執行環境', 'ys-cart' ); ?></span>
+                    <div class="ysca-choice-list" role="radiogroup" aria-labelledby="ys_ec_jkopay_test_mode-label">
+                        <label class="ysca-choice" for="ys_ec_jkopay_test_mode-0"><input type="radio"
+                            id="ys_ec_jkopay_test_mode-0"
+                            name="ys_ec_jkopay_test_mode"
+                            value="0"
+                            <?php checked( '1' !== $test_mode, true ); ?> /> <?php esc_html_e( '正式環境', 'ys-cart' ); ?></label>
+                        <label class="ysca-choice" for="ys_ec_jkopay_test_mode-1"><input type="radio"
+                            id="ys_ec_jkopay_test_mode-1"
                             name="ys_ec_jkopay_test_mode"
                             value="1"
-                            <?php checked( '1', $test_mode ); ?> />
-                        <?php esc_html_e( '送單到 test-onlinepay.jkopay.app（測試環境）', 'ys-cart' ); ?>
-                    </label>
-                    <p class="ysca-field__hint">
-                        <?php esc_html_e( '上線前請務必取消勾選，並使用正式環境的 store_id / api_key / secret_key。', 'ys-cart' ); ?>
+                            <?php checked( '1', $test_mode ); ?><?php echo '1' === $test_mode ? ' aria-describedby="ys_ec_jkopay_test_mode-1-note"' : ''; ?> /> <?php esc_html_e( '測試環境', 'ys-cart' ); ?></label>
+                    </div>
+                    <?php if ( '1' === $test_mode ) : ?>
+                    <p class="ysca-field__hint" id="ys_ec_jkopay_test_mode-1-note">
+                        <?php esc_html_e( '目前是測試環境，不會真的扣款。', 'ys-cart' ); ?><?php esc_html_e( '上線前請改成「正式環境」，並換成正式環境的三組金鑰。', 'ys-cart' ); ?>
                     </p>
+                    <?php endif; ?>
             </div>
 
             <div class="ysca-field">
-                    <label class="ysca-field__label" for="ys_ec_jkopay_store_id"><?php esc_html_e( '商店 ID（store_id）', 'ys-cart' ); ?></label>
+                    <label class="ysca-field__label" for="ys_ec_jkopay_store_id"><?php esc_html_e( '商店 ID', 'ys-cart' ); ?></label>
                     <input type="text"
                         id="ys_ec_jkopay_store_id"
                         name="ys_ec_jkopay_store_id"
@@ -158,14 +159,9 @@ $core_requirement_notice = isset( $core_requirement_notice ) && is_string( $core
                         aria-label="<?php esc_attr_e( '顯示密碼', 'ys-cart' ); ?>">
                         <?php esc_html_e( '顯示', 'ys-cart' ); ?>
                     </button>
-                    <p class="ysca-field__hint">
-                        <?php if ( $api_key_is_set ) : ?>
-                            <strong><?php esc_html_e( '已設定。', 'ys-cart' ); ?></strong>
-                            <?php esc_html_e( '為了安全，金鑰不會顯示於此處。如需更新，請輸入新值；留空則維持現有值。', 'ys-cart' ); ?>
-                        <?php else : ?>
-                            <?php esc_html_e( '會放在每次 API 請求的 api-key 標頭。', 'ys-cart' ); ?>
-                        <?php endif; ?>
-                    </p>
+                    <?php if ( ! $api_key_is_set ) : ?>
+                    <p class="ysca-field__hint"><?php esc_html_e( '會放在每次 API 請求的 api-key 標頭。', 'ys-cart' ); ?></p>
+                    <?php endif; ?>
             </div>
 
             <div class="ysca-field">
@@ -194,14 +190,9 @@ $core_requirement_notice = isset( $core_requirement_notice ) && is_string( $core
                         aria-label="<?php esc_attr_e( '顯示密碼', 'ys-cart' ); ?>">
                         <?php esc_html_e( '顯示', 'ys-cart' ); ?>
                     </button>
-                    <p class="ysca-field__hint">
-                        <?php if ( $secret_key_is_set ) : ?>
-                            <strong><?php esc_html_e( '已設定。', 'ys-cart' ); ?></strong>
-                            <?php esc_html_e( '為了安全，金鑰不會顯示於此處。如需更新，請輸入新值；留空則維持現有值。', 'ys-cart' ); ?>
-                        <?php else : ?>
-                            <?php esc_html_e( '用於計算 HMAC-SHA256 摘要。請妥善保密，切勿分享給第三方。', 'ys-cart' ); ?>
-                        <?php endif; ?>
-                    </p>
+                    <?php if ( ! $secret_key_is_set ) : ?>
+                    <p class="ysca-field__hint"><?php esc_html_e( '用於計算 HMAC-SHA256 摘要。請妥善保密，切勿分享給第三方。', 'ys-cart' ); ?></p>
+                    <?php endif; ?>
             </div>
 
             <div class="ysca-field">
@@ -214,10 +205,10 @@ $core_requirement_notice = isset( $core_requirement_notice ) && is_string( $core
                     ?>
                     <select id="ys_ec_jkopay_payment_type" name="ys_ec_jkopay_payment_type" class="ysca-select">
                         <option value="onetime" <?php selected( $payment_type_is_onetime, true ); ?>>
-                            <?php esc_html_e( '一次付款（onetime）', 'ys-cart' ); ?>
+                            <?php esc_html_e( '一次付款', 'ys-cart' ); ?>
                         </option>
                         <option value="regular" <?php selected( $payment_type_is_regular, true ); ?>>
-                            <?php esc_html_e( '定期扣款（regular）', 'ys-cart' ); ?>
+                            <?php esc_html_e( '定期扣款', 'ys-cart' ); ?>
                         </option>
                     </select>
                     <p class="ysca-field__hint">
@@ -239,12 +230,12 @@ $core_requirement_notice = isset( $core_requirement_notice ) && is_string( $core
             </div>
 
             <div class="ysca-field">
-                <span class="ysca-field__label"><?php esc_html_e( 'Webhook 回調網址', 'ys-cart' ); ?></span>
+                <span class="ysca-field__label"><?php esc_html_e( '付款結果通知網址', 'ys-cart' ); ?></span>
                     <code class="ysca-code-pill ysca-input-full">
                         <?php echo esc_html( $callback_url ); ?>
                     </code>
                     <p class="ysca-field__hint">
-                        <?php esc_html_e( '請將此網址設定到街口商家後台的 Result URL；街口會以 POST + HMAC 摘要送出付款結果。', 'ys-cart' ); ?>
+                        <?php esc_html_e( '請把這個網址填到街口商家後台的「Result URL」。', 'ys-cart' ); ?>
                     </p>
             </div>
 
@@ -272,8 +263,7 @@ $core_requirement_notice = isset( $core_requirement_notice ) && is_string( $core
             </header>
             <div>
                 <p>
-                    <?php esc_html_e( '點擊下方按鈕即時驗證 API Key + Secret Key 設定。', 'ys-cart' ); ?>
-                    <?php esc_html_e( '系統會送一筆 dummy probe 到 /platform/inquiry，依街口回應判斷 HMAC 簽章與 API Key 是否正確；不會建立任何真實交易。', 'ys-cart' ); ?>
+                    <?php esc_html_e( '不會建立任何真實交易。', 'ys-cart' ); ?>
                 </p>
                 <p class="ysca-inline-actions ysca-inline-actions--start">
                     <button type="button"

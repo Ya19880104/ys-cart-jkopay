@@ -1,6 +1,6 @@
 <?php
 /**
- * ADD2（主控 12-07）：讀不到商店進位設定時的小數金額。
+ * 讀不到商店進位設定時的小數金額。
  *
  * 舊 Core 若沒有 YSPriceHelper（拿不到 price_rounding），外掛的進位函式照核心自己的預設「無條件捨去」取整，不擋單：
  *   - 取捨：核心讀不到或設定值無效時也是無條件捨去，照它算出來的金額與核心其他地方一致；代價是商店少收不到 1 元。
@@ -9,7 +9,7 @@
  *   - 街口實收照原值交 Core；Core 3.0.2.x 拒收小數訂單的實收，外掛記遲到帳本（rounded_amount_rejected）。
  *
  * 用法：
- *   php -n -d sys_temp_dir=G:/tmp tests/regression/d10r5_rounding_fallback_behavior.php \
+ *   php -n -d sys_temp_dir=<暫存目錄> tests/regression/d10r5_rounding_fallback_behavior.php \
  *       --core-root=<Core 匯出> [--plugin-root=<外掛樹，預設本 repo>]
  *
  * 沒帶 --core-root（或找不到 Core 類別）時印 SKIP 並以 0 結束。輸出只印固定文字，讓 stdout SHA256 可以跨樹比對。

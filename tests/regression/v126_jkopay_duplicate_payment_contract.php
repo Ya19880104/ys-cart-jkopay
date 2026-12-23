@@ -8,7 +8,7 @@
  *
  * 借用 status-cast 替身；Core lifecycle／detail CAS 用 --core-root 指定的原始碼。不開資料庫、不連網。
  *
- * 用法：php -n -d sys_temp_dir=G:/tmp v126_jkopay_duplicate_payment_contract.php --plugin-root=<外掛> --core-root=<Core 匯出> [--mailer=2617]
+ * 用法：php -n -d sys_temp_dir=<暫存目錄> v126_jkopay_duplicate_payment_contract.php --plugin-root=<外掛> --core-root=<Core 匯出> [--mailer=2617]
  *   --mailer=2617：信件管理器換成 Core 2.61.7～2.69.8 的形狀（沒有付款收尾店家信方法與範本），店家信應改走 wp_mail。
  */
 declare( strict_types = 1 );

@@ -1,19 +1,19 @@
 <?php
 /**
- * 終審 R2：最低 Core 版本（主控裁定 v2.69.9）。
+ * 最低 Core 版本（下限 v2.69.9）。
  *
  * v2.67.12 以前的 Lifecycle 不把訂單列交給守衛，D10 的入帳守衛會把每一筆付款成功判成「不是目前嘗試」；
  * v2.69.9 起 Core 另外保證「訂單結束後收到付款通知會通知店家」。低於下限時：
  *   - 結帳頁不列街口（is_available 回 false）；
  *   - process_payment 不綁號、不送 Entry，派送收尾成可改用別的付款方式；
- *   - 金鑰沒設時也先講版本（回版本訊息，不回「尚未完成設定」；主控裁定 Q2）；
+ *   - 金鑰沒設時也先講版本（回版本訊息，不回「尚未完成設定」）；
  *   - 下限只寫在一個常數（src 內只有一個檔案出現版本字串）。
  *
  * 版本常數一個行程只能定義一次，所以每個 Core 版本各跑一個子行程（本檔以 --core-version 叫自己），
  * 父行程轉印子行程的 [PASS]／[FAIL] 並合計。
  *
  * 用法：
- *   php -n -d sys_temp_dir=G:/tmp tests/regression/d10r2_core_requirement_behavior.php \
+ *   php -n -d sys_temp_dir=<暫存目錄> tests/regression/d10r2_core_requirement_behavior.php \
  *       --core-root=<Core 匯出> [--plugin-root=<外掛樹，預設本 repo>]
  *
  * 沒帶 --core-root（或找不到 Core 類別）時印 SKIP 並以 0 結束：Core 不在本 repo 內。
@@ -31,7 +31,7 @@ if ( '' === $cr_core || ! is_file( $cr_core . '/src/Services/Payment/YSPaymentAt
 	exit( 0 );
 }
 
-/** 「主控裁定的下限」：測具自己寫死，不讀外掛常數。 */
+/** 規格定的下限：測具自己寫死，不讀外掛常數。 */
 const CR_MIN_CORE = '2.69.9';
 
 // =============================================================================
@@ -76,7 +76,7 @@ if ( is_string( $cr_options['core-version'] ?? null ) ) {
 		$out( 'error log 記下最低版本需求', $logged );
 	}
 
-	// 主控裁定 Q2（CTRL1015-JKOPAY-D10-R2-RULINGS-1203）：「尚未完成設定」的判斷要先看核心版本。
+	// 「尚未完成設定」的判斷要先看核心版本。
 	// 金鑰沒設時，版本不足要回版本訊息，不回「尚未完成設定」；版本達標時照舊回「尚未完成設定」。
 	D10::reset();
 	D10::$settings['ys_ec_jkopay_secret_key'] = '';

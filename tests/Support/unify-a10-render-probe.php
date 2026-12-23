@@ -20,6 +20,7 @@ namespace YangSheep\Ecommerce\Admin {
 }
 namespace YangSheep\YSCartJkopay\Gateway\Jkopay {
 	final class YSJkopayGateway {
+		public const GATEWAY_ID = 'ys_ec_jkopay';
 		public static function get_callback_url(): string { return \rest_url( 'ys-ecommerce/v1/jkopay/notify' ); }
 	}
 }
@@ -110,6 +111,11 @@ namespace {
 		// 街口舊頁用 class_exists 判斷核心有沒有提示元件，這裡先載入，讓舊頁走到產品上的同一條路。
 		if ( 'jkopay' === $config['slug'] && is_file( $core_root . '/src/Admin/Partials/YSAdminNoticePartial.php' ) ) {
 			require_once $core_root . '/src/Admin/Partials/YSAdminNoticePartial.php';
+		}
+		// 重做頁的編號統一提示用 is_callable 判斷核心有沒有文字元件；測試後備載入器同樣不在這時載入，
+		// 重做頁先載入，讓它走到產品上的文字元件。舊頁不載入：舊頁位元組釘值照沒有文字元件的路徑算。
+		if ( 'jkopay' === $config['slug'] && 'kh' === $a10_mode && is_file( $core_root . '/src/Admin/Partials/YSAdminTextPartial.php' ) ) {
+			require_once $core_root . '/src/Admin/Partials/YSAdminTextPartial.php';
 		}
 	}
 	if ( 'jkopay' === $config['slug'] && ( $a10_case['provider_lifecycle'] ?? false ) ) {

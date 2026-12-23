@@ -1,19 +1,19 @@
 <?php
 /**
- * D10 R4：主控 12-04 轉達的使用者裁定（第 10、15、16、17 列）。
+ * 街口行為調整（第 10、15、16、17 項）。
  *
- *   - 15 小數（ADD2 主控 12-07 改判，CTRL1015-JKO-ADD2-SCOPE 擴充）：結帳清單照常列出街口；送出、綁號、扣款前確認、
+ *   - 15 小數：結帳清單照常列出街口；送出、綁號、扣款前確認、
  *     退款金額都照商店進位設定取整（同一個進位函式）、不擋單；實收照取整比對規則（相鄰整元算相符）核對，
  *     照原值交 Core（Core 收不收見 d10r6_core_rounded_paid_behavior）；退款上限＝實收減已退。
  *   - 16 主機：一律用街口官方文件的 OnlinePay 主機（正式 onlinepay.jkopay.com、UAT test-onlinepay.jkopay.app）。
  *   - 17①：Entry 帶 confirm_url，確認端點回「這個編號現在付款會不會入帳」（參考既有 Woo 街口外掛的做法）。
  *   - 17②：付款通知的交易時間 trans_time 存進付款明細（帶 +08:00）。
  *   - 17③：Entry 帶 unredeem＝0。
- *   - 17④：可用發號空間不足、結果待確認的顧客訊息各自分開（整數金額限制的訊息 ADD2 拿掉：小數不再擋單）。
- *   - 審查 O-4：核心版本不足的提示用外掛自己的文字網域 ys-cart-jkopay。
+ *   - 17④：可用發號空間不足、結果待確認的顧客訊息各自分開（整數金額限制的訊息已拿掉：小數不再擋單）。
+ *   - 文字網域（R4-DOMAIN）：核心版本不足的提示用外掛自己的文字網域 ys-cart-jkopay。
  *
  * 用法：
- *   php -n -d sys_temp_dir=G:/tmp tests/regression/d10r4_rulings_behavior.php \
+ *   php -n -d sys_temp_dir=<暫存目錄> tests/regression/d10r4_rulings_behavior.php \
  *       --core-root=<Core 匯出> [--plugin-root=<外掛樹，預設本 repo>]
  *
  * 沒帶 --core-root（或找不到 Core 類別）時印 SKIP 並以 0 結束。輸出只印固定文字，讓 stdout SHA256 可以跨樹比對。
@@ -124,7 +124,7 @@ function r4_logs( string $level, string $channel, string $message ): int {
 }
 
 // =============================================================================
-// R4-DEC（ADD2，主控 12-07 改判裁定 15，並照 CTRL1015-JKO-ADD2-SCOPE 擴充）：台灣金流不送小數，但不擋單。
+// R4-DEC（第 15 項）：台灣金流不送小數，但不擋單。
 //   - 送出、綁號（CAS 內）、扣款前確認、退款金額都用同一個進位函式 YSJkopayPaymentAttempt::charge_amount()：
 //     照 Core PAYUNi 的寫法用 YSPriceHelper::round()（商店進位設定）取整；送出時的進位設定記進付款明細（ys_jkopay_rounding）。
 //   - 付款成功通知與查單：目前嘗試要等於送出的凍結金額，而且是訂單金額相鄰的整數元（取整比對規則）；
@@ -251,7 +251,7 @@ foreach ( R4_ROUNDING_CASES as $r4_rounding => $r4_cases ) {
 		r4_check( "R4-DEC（{$r4_rounding}）送出 500.01 → {$r4_cases['500.01']} 元後訂單金額改成 {$shift}（凍結金額仍相鄰，但照進位設定取整不再是它）：扣款前確認回 {\"valid\":false}",
 			'' !== $m179 && $r4_cases['500.01'] === $sent && r4_is_invalid( r4_confirm_number( $m179 ) ) );
 
-		// 176：讀訂單金額之後、綁號 CAS 之前訂單金額被改（審查突變 MR21）→ 綁號判 amount_mismatch，不送 Entry
+		// 176：讀訂單金額之後、綁號 CAS 之前訂單金額被改（突變 MR21）→ 綁號判 amount_mismatch，不送 Entry
 		D10::seed( 176, [ 'total' => '500.50' ] );
 		$dispatch = d10_checkout( 176 );
 		$changed  = false;
@@ -346,7 +346,7 @@ foreach ( R4_ROUNDING_CASES as $r4_rounding => $r4_cases ) {
 			true === ( $refund['success'] ?? null ) && 3 === count( r4_refunds() )
 			&& '' !== (string) ( r4_refunds()[0]['refund_order_id'] ?? '' ) && ( r4_refunds()[0]['refund_order_id'] ?? null ) === ( r4_refunds()[2]['refund_order_id'] ?? null ) );
 
-		// 178：退款金額照進位設定取整（審查突變 MR26：不能用四捨五入或無條件進位代替商店設定）
+		// 178：退款金額照進位設定取整（突變 MR26：不能用四捨五入或無條件進位代替商店設定）
 		r4_settled( 178, '500.00', 500, 500.0 );
 		foreach ( R4_REFUND_ROUNDING[ $r4_rounding ] as $asked => $want ) {
 			$asked  = (string) $asked;
@@ -517,9 +517,9 @@ r4_cell( 'R4-DEC 入帳 CAS 前換嘗試、訂單金額也改了（舊嘗試規�
 		&& 1 === count( $ledger ) && 'amount_mismatch' === ( $ledger[0]['reason'] ?? null ) );
 } );
 
-r4_cell( 'R4-DEC 通知與查單的 final_price 是 JSON 浮點數（審查 O-3）', static function (): void {
+r4_cell( 'R4-DEC 通知與查單的 final_price 是 JSON 浮點數', static function (): void {
 	// 街口文件的 final_price 是整數元。JSON 浮點數（連 500.0 也算）一律不當金額：不入帳，記遲到帳本與訂單事件給店家核對（錢的紀錄不丟）；
-	// 500.5 絕不能被截斷成 500 入帳（審查突變 MR08）。整數與整數字串（'500'、'500.0'）照舊收。
+	// 500.5 絕不能被截斷成 500 入帳（突變 MR08）。整數與整數字串（'500'、'500.0'）照舊收。
 	foreach ( [ 175 => [ 500.0, '500.0' ], 174 => [ 500.5, '500.5' ] ] as $order_id => [ $price, $raw ] ) {
 		$m     = r4_first( $order_id );
 		$body  = (string) json_encode( [ 'transaction' => d10_tx( $m, 0, 'TXF' . $order_id, $price ) ], JSON_PRESERVE_ZERO_FRACTION );
@@ -569,7 +569,7 @@ r4_cell( 'R4-DEC 金額換成分、進位函式與退款實收來源', static fu
 		null === YSJkopayPaymentAttempt::paid_amount( [ 'ys_jkopay_amount' => 501, 'ys_jkopay_platform_order_id' => $current, 'ys_jkopay_paid_platform_order_id' => $older ], '500.50' ) );
 } );
 
-r4_cell( 'R4-DOMAIN 文字網域（審查 O-4）', static function (): void {
+r4_cell( 'R4-DOMAIN 文字網域', static function (): void {
 	$GLOBALS['r4_gettext'] = [];
 	$text = \YangSheep\YSCartJkopay\Gateway\Jkopay\YSJkopayCoreRequirement::admin_notice_text();
 	r4_check( 'R4-DOMAIN 核心版本不足的提示用外掛自己的文字網域 ys-cart-jkopay（與 YSCoreCompatibility 一致）',
@@ -578,20 +578,20 @@ r4_cell( 'R4-DOMAIN 文字網域（審查 O-4）', static function (): void {
 } );
 
 // =============================================================================
-// R4-HOST（裁定 16）：官方文件的 OnlinePay 主機
+// JKO-HOST（第 16 項）：官方文件的 OnlinePay 主機
 // =============================================================================
-r4_cell( 'R4-HOST 官方文件主機', static function (): void {
+r4_cell( 'JKO-HOST 官方文件主機', static function (): void {
 	$uat  = new YSJkopayClient( [ 'store_id' => D10::STORE_ID, 'api_key' => 'a', 'secret_key' => 'b', 'test_mode' => true ] );
 	$prod = new YSJkopayClient( [ 'store_id' => D10::STORE_ID, 'api_key' => 'a', 'secret_key' => 'b', 'test_mode' => false ] );
-	r4_check( 'R4-HOST client：UAT＝https://test-onlinepay.jkopay.app、正式＝https://onlinepay.jkopay.com',
+	r4_check( 'JKO-HOST client：UAT＝https://test-onlinepay.jkopay.app、正式＝https://onlinepay.jkopay.com',
 		'https://test-onlinepay.jkopay.app' === $uat->get_base_url() && 'https://onlinepay.jkopay.com' === $prod->get_base_url() );
 
 	r4_first( 190 );
-	r4_check( 'R4-HOST 測試模式的 Entry 送到 https://test-onlinepay.jkopay.app/platform/entry',
+	r4_check( 'JKO-HOST 測試模式的 Entry 送到 https://test-onlinepay.jkopay.app/platform/entry',
 		'https://test-onlinepay.jkopay.app/platform/entry' === ( r4_last_entry()['url'] ?? null ) );
 	D10::$settings['ys_ec_jkopay_test_mode'] = '0';
 	r4_first( 191 );
-	r4_check( 'R4-HOST 正式模式的 Entry 送到 https://onlinepay.jkopay.com/platform/entry',
+	r4_check( 'JKO-HOST 正式模式的 Entry 送到 https://onlinepay.jkopay.com/platform/entry',
 		'https://onlinepay.jkopay.com/platform/entry' === ( r4_last_entry()['url'] ?? null ) );
 
 	$root     = D10::$plugin_root;
@@ -601,7 +601,7 @@ r4_cell( 'R4-HOST 官方文件主機', static function (): void {
 		preg_match_all( "/'([^']+)'/", $m[1], $all );
 		$hosts = $all[1];
 	}
-	r4_check( 'R4-HOST manifest allowed_hosts 只列官方文件的兩個主機',
+	r4_check( 'JKO-HOST manifest allowed_hosts 只列官方文件的兩個主機',
 		[ 'test-onlinepay.jkopay.app', 'onlinepay.jkopay.com' ] === $hosts );
 
 	$texts = [];
@@ -619,19 +619,18 @@ r4_cell( 'R4-HOST 官方文件主機', static function (): void {
 		$code = (string) preg_replace( '/整份文件沒有 api\.jkopay\.com/u', '', $text );
 		$old += substr_count( $code, 'uat-api.jkopay.com' ) + substr_count( $code, '//api.jkopay.com' ) + substr_count( $code, 'onlinepay.jkopay.app' ) - substr_count( $code, 'test-onlinepay.jkopay.app' );
 	}
-	r4_check( 'R4-HOST 程式、樣板與 manifest 不再出現 api.jkopay.com、uat-api.jkopay.com、onlinepay.jkopay.app', 0 === $old );
+	r4_check( 'JKO-HOST 程式、樣板與 manifest 不再出現 api.jkopay.com、uat-api.jkopay.com、onlinepay.jkopay.app', 0 === $old );
 
 	foreach ( [ 'jkopay-settings.php', 'jkopay-settings-kh.php' ] as $tpl ) {
 		$text = (string) file_get_contents( $root . '/templates/admin/gateways/' . $tpl );
-		r4_check( "R4-HOST {$tpl}：測試模式說明寫 test-onlinepay.jkopay.app（提示與開關說明各一處）",
-			2 === substr_count( $text, 'test-onlinepay.jkopay.app' )
-			&& str_contains( $text, '所有交易都送往 test-onlinepay.jkopay.app，不會產生真實扣款。' )
-			&& str_contains( $text, '送單到 test-onlinepay.jkopay.app（測試環境）' ) );
+		// 設定頁只說是測試環境、不會真的扣款，不寫主機；主機寫在 README。
+		r4_check( "JKO-HOST {$tpl}：測試環境的說明只有一處，頁面不寫主機",
+			1 === substr_count( $text, '目前是測試環境，不會真的扣款。' ) && ! str_contains( $text, 'onlinepay.jkopay' ) );
 	}
 } );
 
 // =============================================================================
-// R4-ENTRY（裁定 17①③）：Entry 帶 unredeem＝0 與 confirm_url
+// R4-ENTRY（第 17 項①③）：Entry 帶 unredeem＝0 與 confirm_url
 // =============================================================================
 r4_cell( 'R4-ENTRY unredeem 與 confirm_url', static function (): void {
 	r4_first( 200 );
@@ -656,7 +655,7 @@ r4_cell( 'R4-ENTRY unredeem 與 confirm_url', static function (): void {
 } );
 
 // =============================================================================
-// R4-CONFIRM（裁定 17①）：扣款前確認
+// R4-CONFIRM（第 17 項①）：扣款前確認
 // =============================================================================
 r4_cell( 'R4-CONFIRM 目前嘗試與已付款', static function (): void {
 	$m      = r4_first( 210 );
@@ -764,7 +763,7 @@ r4_cell( 'R4-CONFIRM 路由與 manifest', static function (): void {
 } );
 
 // =============================================================================
-// R4-TRANS（裁定 17②）：交易時間存進付款明細
+// R4-TRANS（第 17 項②）：交易時間存進付款明細
 // =============================================================================
 r4_cell( 'R4-TRANS 付款成功通知的交易時間', static function (): void {
 	$m = r4_first( 230 );
@@ -813,7 +812,7 @@ r4_cell( 'R4-TRANS 換嘗試', static function (): void {
 } );
 
 // =============================================================================
-// R4-COPY（裁定 17④）：顧客訊息分開
+// R4-COPY（第 17 項④）：顧客訊息分開
 // =============================================================================
 r4_cell( 'R4-COPY 可用發號空間不足', static function (): void {
 	$issued = [];
@@ -858,7 +857,7 @@ r4_cell( 'R4-COPY 結果待確認', static function (): void {
 		false === ( $res['result']['success'] ?? null ) && false === ( $res['result']['indeterminate'] ?? null )
 		&& '街口錯誤碼 201' === ( $res['result']['message'] ?? null ) && YSPaymentDispatch::STATE_TERMINAL === $res['state'] );
 
-	// ADD2：小數金額不再擋單，整數金額限制的訊息常數拿掉；其餘兩則照舊。
+	// 小數金額不再擋單，整數金額限制的訊息常數拿掉；其餘兩則照舊。
 	r4_check( 'R4-COPY 閘道的兩則訊息常數與本測具釘的文字逐字相同、與 Core 版號不合的訊息互不相同；整數金額限制的訊息常數已拿掉',
 		R4_NUMBERS_FULL === YSJkopayGateway::MESSAGE_NUMBERS_FULL && R4_RESULT_PENDING === YSJkopayGateway::MESSAGE_RESULT_PENDING
 		&& ! defined( YSJkopayGateway::class . '::MESSAGE_WHOLE_AMOUNT' )

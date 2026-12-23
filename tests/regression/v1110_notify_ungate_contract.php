@@ -1,6 +1,6 @@
 <?php
 /**
- * 街口付款通知路由與對帳器不綁方式開關（CTRL1015-ADDON-NOTIFY-UNGATE-1121）。
+ * 街口付款通知路由與對帳器不綁方式開關。
  *
  * 店家關掉街口付款方式（或供應商、能力開關），只代表不再開放新結帳；已下單、還沒付款的單仍要收得到入帳通知，
  * 逾時前仍要能向街口補查。付款通知路由與對帳器只看「外掛已載入、憑證已設定」。
@@ -8,7 +8,8 @@
  * A：方式全關、憑證已設：路由與對帳器都在；舊單的通知經由註冊的路由入帳；對帳器查得到已付款。
  * B：憑證未設：對帳器不註冊；路由照樣註冊，但在驗章、找單之前回 503，不入帳。
  * C：簽章錯誤：回 401、不碰訂單，並計入錯簽章限流桶；超過時回 429。驗章通過的通知不計入錯簽章限流桶。
- * D：方式全關時不註冊街口閘道，核心沒有閘道可建新單；方式開時只註冊街口閘道（守門）。
+ * D：供應商或方式關掉、憑證還在時照樣登記街口閘道，先前已付款的單才能線上退款；供應商關掉、憑證也清掉才不登記。
+ *    新單與重新付款選不選得到，看核心的三層開關，見 v1111_refund_after_disable_behavior。
  * E：已付單重送：200、不重複入帳、付款狀態變更 hook 只發一次（以核心 CAS 為準）；D10 起處理標記與入帳同一句寫入，
  *    hook 只在核心回 applied 時發。
  *
@@ -246,15 +247,17 @@ namespace {
 	$check( 'C3', '錯簽章限流桶已滿：回 429，不找單、不碰訂單',
 		null !== $r && 429 === $r->get_status() && 0 === NotifyFixture::$find_calls && 0 === NotifyFixture::$transitions && [] === $wpdb->writes );
 
-	// ── D：方式關閉時不准建新單 ──
+	// ── D：方式關閉時，憑證還在就照樣登記街口閘道（只為了先前訂單的退款）──
 	[ $request, $registry ] = $scenario( true, true, false, true );
-	$check( 'D1', '街口方式關閉：不註冊街口閘道（核心拿不到閘道，不能建新單）', [] === YSGatewayRegistry::$registered );
-	$check( 'D1', '同一情境下通知路由與對帳器都在：收舊單的通知，但不開新單',
+	$check( 'D1', '街口方式關閉、憑證還在：照樣登記街口閘道，先前已付款的單才能線上退款', [ YSJkopayGateway::class ] === YSGatewayRegistry::$registered );
+	$check( 'D1', '同一情境下通知路由與對帳器都在：收舊單的通知',
 		isset( $GLOBALS['ungate_routes'][ $route_key ] ) && 1 === count( $registry->items ) );
 	$scenario( false, true, true, true );
-	$check( 'D2', '供應商層關掉（方式狀態仍記為開）：不註冊街口閘道', [] === YSGatewayRegistry::$registered );
+	$check( 'D2', '供應商層關掉（方式狀態仍記為開）、憑證還在：照樣登記街口閘道', [ YSJkopayGateway::class ] === YSGatewayRegistry::$registered );
 	$scenario( true, true, true, true );
 	$check( 'D3', '守門：方式開時只註冊街口閘道一次', [ YSJkopayGateway::class ] === YSGatewayRegistry::$registered );
+	$scenario( false, true, true, false );
+	$check( 'D4', '供應商關掉、憑證也清掉了：退不了款，不登記街口閘道', [] === YSGatewayRegistry::$registered );
 
 	echo json_encode( [ 'provider' => $provider, 'kind' => 'notify-ungate', 'core_root' => $core, 'core_lifecycle' => '' === $core ? 'stub' : 'original-source', 'pass' => $pass, 'fail' => $fail, 'cells' => $cells ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) . PHP_EOL;
 	exit( 0 === $fail ? 0 : 1 );

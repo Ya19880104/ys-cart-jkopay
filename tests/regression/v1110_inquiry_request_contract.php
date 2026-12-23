@@ -1,5 +1,5 @@
 <?php
-/** FABLE-317：載入真 client／後台探針；HTTP 與 WP 邊界為替身，不送網路。 */
+/** 查詢請求契約：載入真 client／後台探針；HTTP 與 WP 邊界為替身，不送網路。 */
 declare( strict_types = 1 );
 
 namespace {
@@ -72,7 +72,7 @@ namespace {
 		$GLOBALS['jko_calls'] = []; $r = $client->inquiry( $id );
 		$check( '不合法 id 不送請求：' . strlen( $id ), false === $r['success'] && [] === $GLOBALS['jko_calls'] && 0 === $client->get_last_http_status() );
 	}
-	// D10 R4（主控裁定 16）：主機改成官方文件的 UAT 主機 test-onlinepay.jkopay.app；路徑、body、簽章不變。
+	// 主機改成官方文件的 UAT 主機 test-onlinepay.jkopay.app；路徑、body、簽章不變。
 	foreach ( [ 'entry', 'refund' ] as $operation ) {
 		$GLOBALS['jko_calls'] = [];
 		$r = 'entry' === $operation ? $client->create_entry( [ 'platform_order_id' => 'YS7T1', 'total_price' => 100, 'final_price' => 100 ] ) : $client->refund( 'YS7T1', 'R-7', 10 );

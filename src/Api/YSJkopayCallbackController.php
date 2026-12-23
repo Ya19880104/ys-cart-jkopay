@@ -15,7 +15,7 @@
  *      → 失敗：進失敗桶（10/min/IP），超過回 429，否則回 401；計次本身出錯也回 429（只影響沒通過驗章的請求）
  *      → 通過：從不計次、從不因次數被擋（金流通知不准時間鎖／冷卻）
  *      第 2、3 步的格式錯誤（缺 body 或 digest、body 太大）也進同一個失敗桶。
- *   5. 找得到對應訂單（新格式號碼用號碼裡的訂單 ID 讀單，不退回商城單號）：
+ *   5. 依核心索引找回已存的付款。升級前號碼只用內嵌訂單 ID 或完全相同的商城單號查找：
  *      讀取失敗回 500 讓街口重送；查詢成功但沒有這張單時，付款成功（0）回 500 並記 CRITICAL（成功款要能留下紀錄），
  *      其他狀態回 200
  *   6. 委由 YSJkopayWebhookHandler 做付款嘗試歸屬 + lifecycle 推進
@@ -52,6 +52,7 @@ use YangSheep\Ecommerce\Models\YSOrder;
 use YangSheep\Ecommerce\Security\YSInboundPermission;
 use YangSheep\Ecommerce\Security\YSRateLimiter;
 use YangSheep\Ecommerce\Security\YSWebhookGuard;
+use YangSheep\Ecommerce\Services\Payment\YSPaymentMerchantTradeNo;
 use YangSheep\Ecommerce\Utils\YSLogger;
 
 class YSJkopayCallbackController {
@@ -428,8 +429,7 @@ class YSJkopayCallbackController {
         }
 
         // ─── Step 7: 找訂單 ───
-        // 新格式號碼（YSJ{訂單 ID}A…）直接用號碼裡的訂單 ID 讀單，讀不到就是找不到，不退回商城單號；
-        // 歸屬（是不是目前這一次嘗試）交給 handler 在最新明細上判斷。舊格式號碼才用商城單號查。
+        // 有內嵌 ID 的舊號可直接定位。其他號碼用實際存下的資料定位，再由結算核對當前嘗試。
         // 讀取失敗（查詢錯誤、連線中斷或例外）和「查詢成功但沒有這張單」分開處理，讀取失敗回 500 讓街口重送。
         $parsed_order_id = YSJkopayPaymentAttempt::parse_order_id( $platform_order_id );
         $lookup          = self::lookup_order( $platform_order_id, $parsed_order_id );
@@ -445,6 +445,7 @@ class YSJkopayCallbackController {
         if ( self::LOOKUP_FOUND !== $lookup['state'] ) {
             YSLogger::warning( 'jkopay_webhook', '找不到對應訂單', [
                 'platform_order_id' => substr( $platform_order_id, 0, 64 ),
+                'reason'            => $lookup['reason'],
                 'status'            => $status,
             ] );
             if ( 0 === $status ) {
@@ -453,6 +454,7 @@ class YSJkopayCallbackController {
                 // 只記有界的純量，不記簽章、原始 body 或任何金鑰。
                 YSLogger::error( 'jkopay_webhook', 'CRITICAL: 街口付款成功通知找不到對應訂單，要求重送；請人工核對街口交易', self::bounded_facts( $platform_order_id, $trade_no, $transaction ) + [
                     'parsed_order_id' => $parsed_order_id,
+                    'reason'          => $lookup['reason'],
                     'status'          => $status,
                 ] );
                 return self::reply_error( 'Payment observation cannot be recorded', 500 );
@@ -514,6 +516,24 @@ class YSJkopayCallbackController {
             return [ 'state' => self::LOOKUP_MISSING, 'order' => null, 'reason' => 'unparsable_number' ];
         }
 
+        $indexed_core = is_callable( [ YSPaymentMerchantTradeNo::class, 'index_issued_reference' ] );
+        if ( $indexed_core ) {
+            $indexed = YSPaymentMerchantTradeNo::find_issued_order( 'jkopay', $platform_order_id );
+            if ( 'found' === $indexed['state'] && is_object( $indexed['order'] ) ) {
+                $order = $indexed['order'];
+                $raw = $order->payment_detail ?? null;
+                $detail = is_array( $raw ) ? $raw : json_decode( (string) ( $raw ?? '' ), true );
+                $issued = is_array( $detail[ YSJkopayPaymentAttempt::ISSUED_KEY ] ?? null ) ? $detail[ YSJkopayPaymentAttempt::ISSUED_KEY ] : [];
+                if ( $platform_order_id === ( $detail[ YSJkopayPaymentAttempt::NUMBER_KEY ] ?? null ) || in_array( $platform_order_id, $issued, true ) ) {
+                    return [ 'state' => self::LOOKUP_FOUND, 'order' => $order, 'reason' => '' ];
+                }
+                return [ 'state' => self::LOOKUP_MISSING, 'order' => null, 'reason' => 'unbound_number' ];
+            }
+            if ( 'missing' !== $indexed['state'] ) {
+                return [ 'state' => self::LOOKUP_ERROR, 'order' => null, 'reason' => $indexed['error'] ?? 'reference_index_unavailable' ];
+            }
+        }
+
         global $wpdb;
         $db          = is_object( $wpdb ) ? $wpdb : null;
         $read_ready  = null !== $db && ( property_exists( $db, 'ready' ) || method_exists( $db, '__get' ) );
@@ -533,6 +553,10 @@ class YSJkopayCallbackController {
             $order = $parsed_order_id > 0
                 ? YSOrder::find( $parsed_order_id )
                 : YSOrder::find_by_number( $platform_order_id );
+            if ( ( 0 === $parsed_order_id && $platform_order_id !== ( $order->order_number ?? null ) )
+                || ( $parsed_order_id > 0 && $parsed_order_id !== (int) ( $order->id ?? 0 ) ) ) {
+                $order = null;
+            }
             $error = $read_error ? (string) ( $db->last_error ?? '' ) : '';
         } catch ( \Throwable $exception ) {
             unset( $exception );
@@ -547,6 +571,14 @@ class YSJkopayCallbackController {
         }
         if ( ! $order ) {
             return [ 'state' => self::LOOKUP_MISSING, 'order' => null, 'reason' => 'no_row' ];
+        }
+
+        if ( $indexed_core ) {
+            $raw = $order->payment_detail ?? null;
+            $detail = is_array( $raw ) ? $raw : json_decode( (string) ( $raw ?? '' ), true );
+            if ( is_array( $detail ) && YSPaymentMerchantTradeNo::issued( $detail, 'jkopay', $platform_order_id ) ) {
+                return [ 'state' => self::LOOKUP_ERROR, 'order' => null, 'reason' => 'reference_not_indexed' ];
+            }
         }
 
         return [ 'state' => self::LOOKUP_FOUND, 'order' => $order, 'reason' => '' ];

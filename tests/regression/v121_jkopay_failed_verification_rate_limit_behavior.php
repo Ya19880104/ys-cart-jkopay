@@ -85,7 +85,8 @@ namespace YangSheep\Ecommerce\Models {
     class YSOrder {
         public static int $lookups=0;
         public static bool $missing=false;
-        public static function find_by_number(string $number): ?object { self::$lookups++;return self::$missing?null:(object)['id'=>123]; }
+        // 1.1.11：真的 find_by_number 回的訂單列帶 order_number（就是查的那個號碼）；外掛找單後要求號碼完全相同才算找到，替身照實帶上。
+        public static function find_by_number(string $number): ?object { self::$lookups++;return self::$missing?null:(object)['id'=>123,'order_number'=>$number]; }
     }
 }
 namespace YangSheep\YSCartJkopay\Gateway\Jkopay {

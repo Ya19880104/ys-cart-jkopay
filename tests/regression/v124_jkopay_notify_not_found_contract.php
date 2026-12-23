@@ -5,7 +5,7 @@
  * 借用 status-cast 替身（找單經 $wpdb->get_row，order_number 這句不清 last_error），
  * Core lifecycle／detail CAS 用 --core-root 指定的原始碼。不開資料庫、不連網。
  *
- * 用法：php -n -d sys_temp_dir=G:/tmp v124_jkopay_notify_not_found_contract.php --plugin-root=<外掛> --core-root=<Core 匯出>
+ * 用法：php -n -d sys_temp_dir=<暫存目錄> v124_jkopay_notify_not_found_contract.php --plugin-root=<外掛> --core-root=<Core 匯出>
  */
 declare( strict_types = 1 );
 
@@ -43,13 +43,14 @@ namespace {
 
         // 付款成功（0／'0'）乾淨查無 → 500 '999'，一筆 CRITICAL，紀錄只含有界欄位。
         // 合併整合：紀錄另帶 parsed_order_id（號碼裡解析出的訂單 ID；舊格式號碼為 0）與狀態；查無也另記一筆 warning（所有狀態都記）。
+        // 1.1.11：查無也帶原因碼 reason（跟讀錯那則一樣）；這裡核心沒有付款編號索引，舊格式號碼查詢成功、零列＝no_row。
         foreach ( [ 0, '0' ] as $success ) {
             CastFixture::reset(); $wpdb->order_visible = false;
             $request = CastFixture::callback( $success ); $response = $call( $request );
             $critical = $criticals(); $context = $critical[0]['args'][2] ?? [];
             $flat = json_encode( CastFixture::$logs );
-            CastFixture::check( 'T-JK-1', 'success ' . get_debug_type( $success ) . ' clean missing order retries with one bounded CRITICAL', $is_retry( $response ) && 1 === count( $critical ) && [ 'final_price', 'parsed_order_id', 'platform_order_id', 'status', 'trade_no' ] === $keys( $critical[0] ?? [] )
-                && 'YS7T1' === ( $context['platform_order_id'] ?? null ) && 'T-7' === ( $context['trade_no'] ?? null ) && '100' === ( $context['final_price'] ?? null ) && 0 === ( $context['parsed_order_id'] ?? null ) && 0 === ( $context['status'] ?? null )
+            CastFixture::check( 'T-JK-1', 'success ' . get_debug_type( $success ) . ' clean missing order retries with one bounded CRITICAL', $is_retry( $response ) && 1 === count( $critical ) && [ 'final_price', 'parsed_order_id', 'platform_order_id', 'reason', 'status', 'trade_no' ] === $keys( $critical[0] ?? [] )
+                && 'YS7T1' === ( $context['platform_order_id'] ?? null ) && 'T-7' === ( $context['trade_no'] ?? null ) && '100' === ( $context['final_price'] ?? null ) && 0 === ( $context['parsed_order_id'] ?? null ) && 0 === ( $context['status'] ?? null ) && 'no_row' === ( $context['reason'] ?? null )
                 && [] === $plain_errors() && 1 === CastFixture::$lookups && 0 === CastFixture::$paid_transitions && 'pending' === CastFixture::$row['status']
                 && ! str_contains( $flat, $request->get_header( 'digest' ) ) && ! str_contains( $flat, 'synthetic-secret' ) && ! str_contains( $flat, '"transaction"' ), $seen( $response ) );
         }

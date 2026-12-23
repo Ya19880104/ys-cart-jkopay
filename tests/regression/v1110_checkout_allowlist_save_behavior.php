@@ -155,10 +155,14 @@ namespace {
 	}
 
 	function save_jkopay_settings( bool $expected_enabled ): bool {
+		// 有供應商開關的核心：街口關著時設定頁不登記，回供應商管理頁。
+		$expected_url = $expected_enabled || ! class_exists( YSProviderLifecycleState::class, false )
+			? '/wp-admin/admin.php?page=ys-provider-jkopay&ys_ec_jkopay_saved=1'
+			: '/wp-admin/admin.php?page=ys-ec-providers&ys_ec_provider_updated=1&ys_ec_jkopay_disabled=1';
 		try {
 			YSJkopaySettings::handle_save();
 		} catch ( AllowlistSaveRedirect $redirect ) {
-			return '/wp-admin/admin.php?page=ys-provider-jkopay&ys_ec_jkopay_saved=1' === $redirect->getMessage()
+			return $expected_url === $redirect->getMessage()
 				&& ( $expected_enabled ? '1' : '0' ) === ( YSEcommerce::$settings['ys_ec_jkopay_enabled'] ?? null );
 		}
 		return false;
@@ -231,7 +235,7 @@ namespace {
 	$check( save_jkopay_settings( true ) && ! array_key_exists( 'gateway_enabled_list', YSEcommerce::$settings ) && 0 === list_writes() && [] === YSLogger::$warnings, 'D 從未存過清單時不建立' );
 
 	$process = proc_open(
-		[ PHP_BINARY, __FILE__, '--core-root=' . $core_root, '--without-merge-helper' ],
+		[ PHP_BINARY, '-n', '-d', 'sys_temp_dir=' . ( ini_get( 'sys_temp_dir' ) ?: sys_get_temp_dir() ), '-d', 'extension_dir=' . ini_get( 'extension_dir' ), '-d', 'extension=mbstring', __FILE__, '--core-root=' . $core_root, '--without-merge-helper' ],
 		[ 1 => [ 'pipe', 'w' ], 2 => [ 'pipe', 'w' ] ],
 		$pipes
 	);
@@ -360,14 +364,15 @@ namespace {
 	$methods_on = $methods;
 	$methods_on['ys_ec_jkopay']['enabled'] = true;
 
-	$set_modern( $original, true, true, '1', $methods );
-	$render_on = YSJkopaySettings::get_settings_for_render();
-	$set_modern( $original, false, false, '0', $methods );
-	$render_off = YSJkopaySettings::get_settings_for_render();
+	$rendered = [];
+	foreach ( [ '都開' => [ true, $methods_on ], '供應商關' => [ false, $methods_on ], '付款方式關' => [ true, $methods ] ] as $case_label => [ $provider_enabled, $case_methods ] ) {
+		$set_modern( $original, $provider_enabled, $provider_enabled, '1', $case_methods );
+		$render = YSJkopaySettings::get_settings_for_render();
+		$rendered[ $case_label ] = [ $render['enabled'], $render['enabled_snapshot'] ?? null ];
+	}
 	$check(
-		'1' === $render_on['enabled'] && '1' === ( $render_on['enabled_snapshot'] ?? null )
-		&& '0' === $render_off['enabled'] && '0' === ( $render_off['enabled_snapshot'] ?? null ),
-		'M 表單原值與供應商開關的顯示一致'
+		[ '都開' => [ '1', '1' ], '供應商關' => [ '0', '0' ], '付款方式關' => [ '0', '0' ] ] === $rendered,
+		'M 供應商和付款方式都開著，設定頁才顯示啟用；表單原值與顯示一致'
 	);
 
 	foreach ( [
@@ -416,10 +421,11 @@ namespace {
 	$check(
 		save_jkopay_settings( false )
 		&& '0' === ( YSEcommerce::$settings[ $provider_key ] ?? null )
-		&& wp_json_encode( $methods ) === YSEcommerce::$settings[ $methods_key ]
+		&& wp_json_encode( $methods_on ) === YSEcommerce::$settings[ $methods_key ]
+		&& ! in_array( $methods_key, YSEcommerce::$writes, true )
 		&& $with_jkopay === YSEcommerce::$settings['gateway_enabled_list']
 		&& 0 === list_writes() && 0 === $GLOBALS['wpdb']->reads,
-		'Q 明確由開轉關時關閉供應商與方法層並保留結帳清單'
+		'Q 明確由開轉關時只關供應商，方法層與結帳清單都保留'
 	);
 
 	$set_modern( $with_jkopay, false, true, '0', $methods );

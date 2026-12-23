@@ -20,8 +20,8 @@
       },
       "get": {},
       "status": 200,
-      "sha256": "633f66680fd9a9f1e2c893817e1981027cd5616f24e8440214a9591da0cb2708",
-      "output_bytes": 7183,
+      "sha256": "4bb762ec9c772c23fbdffa2cfd3da1d42f2981948245ee61d201f17ff657436d",
+      "output_bytes": 7192,
       "output_crlf": 0,
       "output_lf": 128
     },
@@ -40,10 +40,10 @@
         "ys_ec_jkopay_saved": "1"
       },
       "status": 200,
-      "sha256": "74d64fc3cda7c21f44db77eda04f1e40d13f59f146db43184389e2e8dd139836",
-      "output_bytes": 9672,
+      "sha256": "4794c75f5dc4c6839387ee69dec8991f0971114f8c1473b2abbbebd317e763ca",
+      "output_bytes": 9021,
       "output_crlf": 0,
-      "output_lf": 162
+      "output_lf": 152
     },
     {
       "id": "regular",
@@ -58,10 +58,10 @@
       },
       "get": {},
       "status": 200,
-      "sha256": "0d8dfce52d61b39bc07ad5241cbad1529ac3d2764cb7207a6875c08a444838b4",
-      "output_bytes": 9544,
+      "sha256": "89693621f5635e4259329ff861bd264811802ac53aee81e058fd6a47a8edb456",
+      "output_bytes": 8885,
       "output_crlf": 0,
-      "output_lf": 159
+      "output_lf": 152
     },
     {
       "id": "legacy-app",
@@ -76,10 +76,10 @@
       },
       "get": {},
       "status": 200,
-      "sha256": "0d8dfce52d61b39bc07ad5241cbad1529ac3d2764cb7207a6875c08a444838b4",
-      "output_bytes": 9544,
+      "sha256": "89693621f5635e4259329ff861bd264811802ac53aee81e058fd6a47a8edb456",
+      "output_bytes": 8885,
       "output_crlf": 0,
-      "output_lf": 159
+      "output_lf": 152
     },
     {
       "id": "legacy-onepage",
@@ -94,10 +94,10 @@
       },
       "get": {},
       "status": 200,
-      "sha256": "f9097fa7b499cac2bb9086a72c4b8cb44a7cb5e544aa0794026b11c8dd4afded",
-      "output_bytes": 9544,
+      "sha256": "261cd251bdf38cd1863c37ae901e1bed3d1ec727936e8d92fb9ba14e502e655a",
+      "output_bytes": 8885,
       "output_crlf": 0,
-      "output_lf": 159
+      "output_lf": 152
     },
     {
       "id": "secret-only",
@@ -106,8 +106,8 @@
       },
       "get": {},
       "status": 200,
-      "sha256": "bff57b250f0ab6c964b89123836b729288139d6d12486b717134dccbe495bd89",
-      "output_bytes": 8845,
+      "sha256": "16583ea416c9304575530ffcc9e3fcd70891a8f04cf7f9b6b1d894b32edc0dde",
+      "output_bytes": 8729,
       "output_crlf": 0,
       "output_lf": 151
     },
@@ -124,10 +124,10 @@
       },
       "get": {},
       "status": 200,
-      "sha256": "b5164db858c6ae77fe3ce7e5bcc9022035d2645d7fd04aca367b68f467fdd43e",
-      "output_bytes": 9241,
+      "sha256": "f1657b90929d8100716b879370259103de2ea010a0861c4eb29be4163648e182",
+      "output_bytes": 8818,
       "output_crlf": 0,
-      "output_lf": 156
+      "output_lf": 151
     },
     {
       "id": "no-capability",
@@ -148,10 +148,46 @@
   "legacy_template_sha256": "3074f1a3a81d2d055487d1b3136a16922e8f427426aa95066b2b9407c24cc949",
   "repins": [
     {
-      "dispatch": "CTRL1015-JKOPAY-SETTINGS-HINT-REPIN-1203",
-      "ruling": "CTRL1015-JKOPAY-D10-R2-RULINGS-1203 Q1",
+      "change": "The legacy settings page shows a core-version notice when the core version is below the add-on's minimum or is not a version string.",
       "rendered_from_commit": "b0a3460a1a97f2a9e0ead62e0b874cd5dfc5098e",
       "reason": "The probe core version 'fixture-core' is not a version string, so the legacy page now starts with the core-version notice. Each 200 case gains exactly that one notice line (+164 bytes, +1 LF); the 403 case is unchanged.",
+      "scope": "cases[].sha256, output_bytes and output_lf only; parent, legacy_source_sha256, legacy_template_sha256 and generation still describe the original parent export."
+    },
+    {
+      "rendered_from_commit": "394b51c6ce2dbdb682ef301c76ad8bf9abd09498",
+      "core": "651b29ee",
+      "reason": "核心 3.0.6 編號統一在設定頁加了舊核心提示「編號統一需要核心 3.0.6，目前沿用舊格式。」。core 2.x 的 200 情境各多這一行 <p class=\"description\">（+84 bytes，不加換行）；拿掉這一行後與上一筆釘值逐位元組相同。403 情境不變。",
+      "scope": "cases[].sha256、output_bytes、output_lf；parent、legacy_source_sha256、legacy_template_sha256、generation 照舊描述原始父版匯出。"
+    },
+    {
+      "rendered_from_commit": "3eeacab074afe0eb5a53d483c8aceda0b470a8c4",
+      "reason": "The test-mode checkbox became an execution-environment field with two side-by-side options (production, test) using the core's existing ysca-choice-list / ysca-choice markup, with a gray note under the options while test is selected; the note carries an id that the test option's input references with aria-describedby. The separate test-mode notice above the form repeated the gray note and was removed. Verified in two steps, each byte-exact: (1) with the field swapped back to the checkbox and the notice sentence restored, an intermediate render equals the previous pin; (2) the final render, with aria-describedby and the note id taken out, equals that intermediate render minus one removed run that is only whitespace or whitespace plus the notice (the notice appears only in the enabled test-mode cases). The 403 case is unchanged. Rendered against core 651b29ee.",
+      "scope": "cases[].sha256, output_bytes and output_lf only; parent, legacy_source_sha256, legacy_template_sha256 and generation still describe the original parent export."
+    },
+    {
+      "rendered_from_commit": "226149ff93171e99d1162465d7aaa82943e212d7",
+      "reason": "The go-live reminder under the execution-environment field became part of the gray note that appears only while the test option is selected; the always-visible reminder paragraph and the radio group's aria-describedby that pointed to it were removed. Verified byte-exact: each new render equals the previous render with exactly three edits, each found exactly once: the group's aria-describedby removed, the reminder paragraph (with its leading indentation and trailing newline) removed, and, in the test-mode cases only, the reminder appended right after the gray note text. The no-capability case is unchanged. Rendered against core 651b29ee.",
+      "scope": "cases[].sha256, output_bytes and output_lf only; parent, legacy_source_sha256, legacy_template_sha256 and generation still describe the original parent export."
+    },
+    {
+      "rendered_from_commit": "fdfcc394a81f4884e013369e0aad80355b157aa0",
+      "reason": "The settings-saved message now goes to the core bottom-right toast (YSAdminNoticePartial::feedback) when the core provides it; the bordered success notice stays only as the fallback for cores without it. Verified byte-exact: the only case carrying ys_ec_jkopay_saved=1 (configured) equals the previous render with the success notice box and its trailing indentation replaced, exactly once, by one hidden feedback element carrying the same text and the result query key; every other case is unchanged. Rendered against core 651b29ee.",
+      "scope": "cases[].sha256, output_bytes and output_lf only; parent, legacy_source_sha256, legacy_template_sha256 and generation still describe the original parent export."
+    },
+    {
+      "rendered_from_commit": "008b48654c33faa70e968f3c4743243c627e97c5",
+      "merged_commit": "40c4a0a7489c8ea8f578b62e1674e518d048d3e6",
+      "reason": "Merged the order-number unification line (40c4a0a7) into the execution-environment line (008b4865). Each 200 case gains that line's one-line <p class=\"description\"> core-version notice (+84 bytes, no newline); removing that line gives the previous pins byte-for-byte. The 403 case is unchanged. Rendered against core 651b29ee.",
+      "scope": "cases[].sha256, output_bytes and output_lf only; parent, legacy_source_sha256, legacy_template_sha256 and generation still describe the original parent export."
+    },
+    {
+      "parent_commit": "8951dd332889aec62c4fb3ec043527fb48e814a1",
+      "reason": "Settings-page wording only: JKoPay API field names, the UAT host and the test-connection internals were replaced with plain words; field ids, names and values are unchanged. Verified byte-exact: each parent render equals the previous pin, and each new render equals that parent render with only the listed sentences replaced (test-environment note, go-live reminder, store ID label, both payment type options, notification URL label and hint, test-connection description). The no-capability case is unchanged. Rendered against core 41905642.",
+      "scope": "cases[].sha256 and output_bytes only (output_lf unchanged); parent, legacy_source_sha256, legacy_template_sha256 and generation still describe the original parent export."
+    },
+    {
+      "parent_commit": "f8b3e50a44cff22a904f5f3510e169a598523607",
+      "reason": "Removed two redundant texts: the order-number format line above the form, and the paragraph under an API Key / Secret Key input that is already set (the placeholder says the same). While a key is not set, its explanation stays and is now printed on one line. Field ids, names and values are unchanged. Verified byte-exact: each parent render equals the previous pin, and each new render equals that parent render with only these paragraphs removed or re-indented. The no-capability case is unchanged. Rendered against core 41905642.",
       "scope": "cases[].sha256, output_bytes and output_lf only; parent, legacy_source_sha256, legacy_template_sha256 and generation still describe the original parent export."
     }
   ],

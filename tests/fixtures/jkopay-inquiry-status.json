@@ -1,7 +1,6 @@
 {
   "source": "https://open-doc.jkos.com/?docs=線上支付onlinepay/api列表/查詢-api",
   "codes_source": "https://open-doc.jkos.com/?docs=線上支付onlinepay/api列表/代碼意義",
-  "authority": "FABLE-317 Q2",
   "note": "Offline synthetic cases, no real provider payload. Only exact unique id with tradeNo and official status 0 (integer or the exact string \"0\") plus valid final_price can yield paid. The official inquiry code page lists 0 success, 100 payment fail, 101 unpaid and 102 nonexistent: 100 yields failed, 101/102 and anything else hold. The id is the number bound in payment_detail (legacy in-flight number = order number here), and final_price must equal this attempt's amount (order total 100 for legacy numbers).",
   "cases": [
     {

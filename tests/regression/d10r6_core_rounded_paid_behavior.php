@@ -1,6 +1,6 @@
 <?php
 /**
- * ADD2（CTRL1015-JKO-ADD2-SCOPE (f)）：小數訂單的街口實收交給 Core 之後，Core 收不收。
+ * 小數訂單的街口實收交給 Core 之後，Core 收不收。
  *
  * 外掛把街口實收（照商店進位設定取整後送出、顧客實際付的整數元）照原值當 paid_amount 交 Core，
  * 不為了過 Core 的金額守衛改值（改值等於假造實收）。
@@ -12,7 +12,7 @@
  * 對照：整數金額訂單照常入帳；送出後整數訂單金額被改、Core 拒收時，記帳原因照舊是 lifecycle_rejected。
  *
  * 用法：
- *   php -n -d sys_temp_dir=G:/tmp tests/regression/d10r6_core_rounded_paid_behavior.php \
+ *   php -n -d sys_temp_dir=<暫存目錄> tests/regression/d10r6_core_rounded_paid_behavior.php \
  *       --core-root=<Core 匯出> [--plugin-root=<外掛樹，預設本 repo>]
  *
  * 沒帶 --core-root（或找不到 Core 類別）時印 SKIP 並以 0 結束。輸出只印固定文字，讓 stdout SHA256 可以跨樹比對。

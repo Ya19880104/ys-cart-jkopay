@@ -34,10 +34,10 @@ $run = static function( string $name, array $command ) use (&$rows): void {
         'checks'=>$result['checks'] ?? [], 'observed'=>$result['observed'] ?? [], 'stderr'=>$stderr, 'child_error'=>is_array($result) ? null : $stdout ];
 };
 foreach ( array_merge( $cases, $real ) as $case ) {
-    $run( $case, [ PHP_BINARY, '-n', '-d', 'sys_temp_dir=G:/tmp', $fixture, '--case=' . $case, '--source=' . $root . '/src/Gateway/Jkopay/YSJkopaySettings.php', '--core-file=' . $core ] );
+    $run( $case, [ PHP_BINARY, '-n', '-d', 'sys_temp_dir=' . ( ini_get( 'sys_temp_dir' ) ?: sys_get_temp_dir() ), $fixture, '--case=' . $case, '--source=' . $root . '/src/Gateway/Jkopay/YSJkopaySettings.php', '--core-file=' . $core ] );
 }
 // The actual bootstrap, gateway/reconciler and route registration remain callable independently of admin notices.
-$run( 'checkout-registration', [ PHP_BINARY, '-n', '-d', 'sys_temp_dir=G:/tmp', __DIR__ . '/v123_jkopay_core_requirement_behavior.php', '--case=equal', '--source-root=' . $root ] );
+$run( 'checkout-registration', [ PHP_BINARY, '-n', '-d', 'sys_temp_dir=' . ( ini_get( 'sys_temp_dir' ) ?: sys_get_temp_dir() ), __DIR__ . '/v123_jkopay_core_requirement_behavior.php', '--case=equal', '--source-root=' . $root ] );
 $pass = count( array_filter( $rows, static fn(array $r):bool => true === $r['pass'] ) );
 echo json_encode( [ 'scope'=>'offline real Settings/template and exact Core lifecycle; finite host; no HTTP/native DB', 'source_root'=>$root,
     'core_file'=>$core, 'core_sha256'=>hash_file('sha256',$core), 'core_shape'=>$shape, 'pass'=>$pass, 'fail'=>count($rows)-$pass, 'rows'=>$rows ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT ), "\n";

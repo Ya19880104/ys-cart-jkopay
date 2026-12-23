@@ -31,7 +31,7 @@ namespace {
 		public static array $seen = [];
 		public static array $row = [];
 		/**
-		 * 通知路由解綁回歸用（CTRL1015-ADDON-NOTIFY-UNGATE-1121）：client 替身是否已設憑證、驗章被呼叫幾次、
+		 * 通知路由解綁回歸用：client 替身是否已設憑證、驗章被呼叫幾次、
 		 * YSOrder::find 被呼叫幾次、限流替身被問到的動作鍵（依序）、要讓限流替身回「超過」的動作鍵、do_action 的 hook 名稱（依序）。
 		 */
 		public static bool $configured = true;
@@ -334,7 +334,7 @@ namespace {
 		// D10：handler 與 controller 用付款嘗試歸屬（新格式號碼解析、classify、遲到帳本）。
 		require_once $root . '/src/Gateway/Jkopay/YSJkopayPaymentAttempt.php';
 		// 官方狀態碼解析、成功觀測帳、重複付款（夾具沒有自動載入器，外掛自己的類別逐一載入）。
-		foreach ( [ 'YSJkopayStatus', 'YSJkopayPaymentObservation', 'YSJkopayDuplicatePayment' ] as $jkopay_class ) {
+		foreach ( [ 'YSJkopayStatus', 'YSJkopayPaymentObservation', 'YSJkopayDuplicatePayment', 'YSJkopayLatePaid' ] as $jkopay_class ) {
 			if ( is_file( $root . '/src/Gateway/Jkopay/' . $jkopay_class . '.php' ) ) {
 				require_once $root . '/src/Gateway/Jkopay/' . $jkopay_class . '.php';
 			}
@@ -438,7 +438,7 @@ namespace {
 	$before = NotifyFixture::$transitions; $r = $notify( $request );
 	$check( 'M3', '成功後第三次相同通知為 200 noop、零新增推進', 200 === $r->get_status() && $before === NotifyFixture::$transitions && 1 === NotifyFixture::$settled );
 
-	// 第四格：FABLE-317，以核心嚴格布林 retryable 決定 ACK；D10 起付款成功被拒要記帳（不入帳）給店家處理。
+	// 第四格：以核心嚴格布林 retryable 決定 ACK；D10 起付款成功被拒要記帳（不入帳）給店家處理。
 	$ledger = static function (): array {
 		global $wpdb;
 		$detail = json_decode( (string) $wpdb->value, true ) ?: [];
@@ -488,7 +488,7 @@ namespace {
 			$held( $r, 'lifecycle_rejected' ) && strlen( $entry ) < 1024 && ! str_contains( $entry, 'mmmm' ) && ! str_contains( $entry, 'ffff' ) && ! str_contains( $entry, 'tttt' ) && ! str_contains( $entry, 'fixture-signature' ) );
 		$request = $boot(); NotifyFixture::$throw_log = true; NotifyFixture::$results = [ [ 'success' => false, 'retryable' => false, 'outcome' => 'rejected' ] ]; $r = $notify( $request );
 		$check( 'M4', '日誌寫失敗不改變回覆：拒絕入帳仍 200＋帳本，不落標記、不改狀態', $held( $r, 'lifecycle_rejected' ) );
-		// e.（終審 R1）付款成功通知只有「已入帳或冪等」「帳本已寫入」才回 200。
+		// e. 付款成功通知只有「已入帳或冪等」「帳本已寫入」才回 200。
 		$hooked = static fn(): bool => in_array( 'ys_jkopay_payment_status_changed', NotifyFixture::$actions, true );
 		// Core 回 lost＝這一次沒寫進去（訂單狀態期間被別的寫入者改掉），不代表錢已入帳：回 500 讓街口重送。
 		$request = $boot(); NotifyFixture::$results = [ [ 'success' => false, 'retryable' => false, 'outcome' => 'lost', 'from' => 'pending', 'to' => 'processing', 'message' => 'fixture lost' ] ];

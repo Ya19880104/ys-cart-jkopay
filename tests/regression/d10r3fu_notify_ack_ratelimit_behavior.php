@@ -1,6 +1,6 @@
 <?php
 /**
- * R3 後續修正（主控派令 CTRL1015-JKOPAY-R3-FOLLOWUP-FIX-1205）。
+ * 後續修正：付款通知寫入失敗時的回應、失敗計次與讀取紀錄。
  *
  *   - ACK：付款成功通知驗章通過，但寫訂單或帳本失敗（入帳那一句寫入失敗、Core 這次沒寫入、帳本寫不進去、入帳途中丟例外）
  *     → 回非 2xx 讓街口重送，並記一筆 CRITICAL log（專案的 YSLogger 沒有 critical 等級，照 Core 慣例用 error 等級、
@@ -8,20 +8,20 @@
  *     重送冪等：入帳一次或帳本一筆，之後的重送回 200、不再記 CRITICAL。付款失敗（100）通知落盤失敗照舊回 500，不記 CRITICAL。
  *     合併整合：狀態碼照官方 OrderStatusCode（100 付款失敗、101 訂單尚未付款）；舊嘗試的成功款交 Core 入帳（ACK-3 改守成功觀測）；
  *     成功款沒入帳、第一次記進帳本時另記一筆 CRITICAL，同一筆的重送不再記（ACK-2、ACK-4）。
- *     窄核 S-02：Core 回 lost（ACK-2）與入帳途中丟例外（ACK-6）兩格補「整格 log 乾淨」與 CRITICAL 鍵集合完全相符兩項檢查。
- *     窄核 X16：付款失敗（100）、訂單尚未付款（101）通知處理途中丟例外不記 CRITICAL，只記一般 error log（ACK-7）。
- *     窄核 ACK-3、ACK-4：補「整格 log 乾淨」、CRITICAL 鍵集合完全相符，以及重送記帳後那兩則 log 的鍵集合。
+ *     Core 回 lost（ACK-2）與入帳途中丟例外（ACK-6）兩格補「整格 log 乾淨」與 CRITICAL 鍵集合完全相符兩項檢查。
+ *     付款失敗（100）、訂單尚未付款（101）通知處理途中丟例外不記 CRITICAL，只記一般 error log（ACK-7）。
+ *     ACK-3、ACK-4：補「整格 log 乾淨」、CRITICAL 鍵集合完全相符，以及重送記帳後那兩則 log 的鍵集合。
  *   - RL：驗章通過的通知從不計次、從不被擋（11-21：金流通知不准時間鎖／冷卻）。permission_callback 不能驗章，不依次數拒絕
  *     （只留 body 上限、Content-Type、IP 允許清單）。只有驗章失敗、驗章前的格式錯誤（缺 body 或 digest、body 太大）進失敗桶
  *     （jkopay_callback_invalid_hmac），超過上限回 429。扣款前確認同理：格式正確的確認請求不計次，格式錯誤進確認失敗桶
  *     （jkopay_confirm_invalid_request），超過回 429 與 {"valid":false}。
  *   - S18：三則讀取失敗 log（controller 外層讀單、handler 進入時重讀、Core 回 stale 後重讀）補交易序號、狀態、金額（有界）。
  *   - S17：夾具照真 Core 把讀到的列留在請求內快取（forget 才清）；handler 進入時的 forget、Core 回 stale 後重讀拿到最新列各一格。
- *     S17-C（窄核 M14）：Core 3.0.2.1 的續約結算路徑用直接 SQL 的快照判 stale、之後不 forget，分流用的舊列留在快取；
+ *     S17-C：Core 3.0.2.1 的續約結算路徑用直接 SQL 的快照判 stale、之後不 forget，分流用的舊列留在快取；
  *     夾具補兩個假續約類別讓 Core 原碼走到 stale，釘住 handler 重讀前的 forget。Core 2.69.9 沒有這條路，只核對照一般路徑入帳。
  *
  * 用法：
- *   php -n -d sys_temp_dir=G:/tmp tests/regression/d10r3fu_notify_ack_ratelimit_behavior.php \
+ *   php -n -d sys_temp_dir=<暫存目錄> tests/regression/d10r3fu_notify_ack_ratelimit_behavior.php \
  *       --core-root=<Core 匯出> [--plugin-root=<外掛樹，預設本 repo>]
  *
  * 沒帶 --core-root（或找不到 Core 類別）時印 SKIP 並以 0 結束：Core 不在本 repo 內。
@@ -262,7 +262,7 @@ fu_cell( 'ACK-2 Core 這次沒寫入（lost）', static function (): void {
 	$ctx  = $crit[0]['context'] ?? null;
 	fu_check( 'ACK-2 記一筆 CRITICAL log：階段 mark_paid_lost、Core 結果 lost',
 		1 === count( $crit ) && fu_money_context( $ctx, 602, $n, 'TACK602', '500', 'mark_paid_lost' ) && 'lost' === ( $ctx['outcome'] ?? null ) );
-	// 窄核 S-02：CRITICAL 只帶有界欄位，鍵集合完全相符（換個鍵名夾帶通知內容也會被抓到）。
+	// CRITICAL 只帶有界欄位，鍵集合完全相符（換個鍵名夾帶通知內容也會被抓到）。
 	fu_check( 'ACK-2 CRITICAL 的欄位只有訂單 ID、號碼、交易序號、狀態、金額、階段、Core 結果（鍵集合完全相符）',
 		[ 'final_price', 'order_id', 'outcome', 'platform_order_id', 'stage', 'status', 'trade_no' ] === fu_keys( $ctx ) );
 	$retry = d10_callback( $tx );
@@ -294,7 +294,7 @@ fu_cell( 'ACK-3 舊嘗試付款、成功觀測寫不進去', static function ():
 	$ctx  = $crit[0]['context'] ?? null;
 	fu_check( 'ACK-3 記一筆 CRITICAL log：階段 observation_persist_failed',
 		1 === count( $crit ) && fu_money_context( $ctx, 603, $n1, 'TACK603', '500', 'observation_persist_failed' ) );
-	// 窄核（ACK-3）：CRITICAL 只帶有界欄位，鍵集合完全相符。
+	// ACK-3：CRITICAL 只帶有界欄位，鍵集合完全相符。
 	fu_check( 'ACK-3 CRITICAL 的欄位只有訂單 ID、號碼、交易序號、狀態、金額、階段（鍵集合完全相符）',
 		[ 'final_price', 'order_id', 'platform_order_id', 'stage', 'status', 'trade_no' ] === fu_keys( $ctx ) );
 	fu_check( 'ACK-3 寫不進去時不記「已記遲到付款帳本」「已記帳待人工處理」（避免誤導）',
@@ -325,7 +325,7 @@ fu_cell( 'ACK-4 金額不符、帳本寫不進去', static function (): void {
 	$ctx  = $crit[0]['context'] ?? null;
 	fu_check( 'ACK-4 記一筆 CRITICAL log：階段 hold_persist_failed、問題 amount_mismatch、金額記街口送來的 450',
 		1 === count( $crit ) && fu_money_context( $ctx, 604, $n, 'TACK604', '450', 'hold_persist_failed' ) && 'amount_mismatch' === ( $ctx['problem'] ?? null ) );
-	// 窄核（ACK-4）：CRITICAL 只帶有界欄位，鍵集合完全相符。
+	// ACK-4：CRITICAL 只帶有界欄位，鍵集合完全相符。
 	fu_check( 'ACK-4 CRITICAL 的欄位只有訂單 ID、號碼、交易序號、狀態、金額、階段、問題代碼（鍵集合完全相符）',
 		[ 'final_price', 'order_id', 'platform_order_id', 'problem', 'stage', 'status', 'trade_no' ] === fu_keys( $ctx ) );
 	fu_check( 'ACK-4 帳本寫不進去時不再記「已記帳待人工處理」那則（避免誤導）', [] === fu_logs( 'error', '已記帳待人工處理' ) );
@@ -393,7 +393,7 @@ fu_cell( 'ACK-6 入帳途中丟例外', static function (): void {
 	fu_check( 'ACK-6 Core 入帳途中丟例外：回 500、沒有入帳，記一筆 CRITICAL log（階段 lifecycle_exception）',
 		$thrown && 500 === $r->get_status() && 0 === D10::paid_transitions( 607 ) && 1 === count( $crit )
 		&& fu_money_context( $ctx, 607, $n, 'TACK607', '500', 'lifecycle_exception' ) );
-	// 窄核 S-02：CRITICAL 只帶有界欄位，鍵集合完全相符；例外訊息是字串（內容不釘，見發版說明）。
+	// CRITICAL 只帶有界欄位，鍵集合完全相符；例外訊息是字串（內容不釘，見發版說明）。
 	fu_check( 'ACK-6 CRITICAL 的欄位只有訂單 ID、號碼、交易序號、狀態、金額、階段、例外訊息（鍵集合完全相符）',
 		[ 'error', 'final_price', 'order_id', 'platform_order_id', 'stage', 'status', 'trade_no' ] === fu_keys( $ctx ) && is_string( $ctx['error'] ?? null ) );
 	$retry = d10_callback( $tx );
