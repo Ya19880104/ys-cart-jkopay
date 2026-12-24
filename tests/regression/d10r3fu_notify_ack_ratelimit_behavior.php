@@ -49,6 +49,13 @@ if ( '' === $GLOBALS['d10_core_root']
 
 require __DIR__ . '/../Support/d10-attempt-binding-fixture.php';
 
+// 核心 3.0.4 起路由權限的拒絕訊息走 __()（夾具沒有定義）。
+if ( ! function_exists( '__' ) ) {
+	function __( string $text, string $domain = 'default' ): string {
+		return $text;
+	}
+}
+
 if ( ! function_exists( 'sanitize_key' ) ) {
 	/** WordPress sanitize_key() 的替身（Core 限流鍵用）。 */
 	function sanitize_key( string $key ): string {
@@ -267,16 +274,24 @@ fu_cell( 'ACK-2 Core 這次沒寫入（lost）', static function (): void {
 		[ 'final_price', 'order_id', 'outcome', 'platform_order_id', 'stage', 'status', 'trade_no' ] === fu_keys( $ctx ) );
 	$retry = d10_callback( $tx );
 	$dup   = d10_callback( $tx );
-	// 合併整合：成功款沒入帳、第一次記進帳本時另記一筆 CRITICAL（錢收了要人工處理）；同一筆的重送（帳本已有）不再記。
 	$crit  = fu_critical();
-	$event = array_values( array_filter( D10::$events, static fn( array $e ): bool => 602 === $e['order_id'] && 'jkopay_late_payment' === $e['action'] ) );
-	fu_check( 'ACK-2 重送：200 payment_held、帳本一筆（lifecycle_rejected）、第一次記帳時一筆 CRITICAL；再重送仍一筆、不入帳、不再記 CRITICAL',
-		200 === $retry->get_status() && 'payment_held' === fu_action( $retry ) && 200 === $dup->get_status()
-		&& [ 'lifecycle_rejected' ] === fu_reasons( 602 ) && 0 === D10::paid_transitions( 602 ) && 2 === count( $crit )
-		&& str_contains( (string) ( $crit[1]['message'] ?? '' ), '已記帳待人工處理' ) && 'recorded' === ( $crit[1]['context']['ledger'] ?? null ) );
-	fu_check( 'ACK-2 訂單事件寫一次，訊息照原因寫（訂單狀態不能入帳），不寫成「不屬於目前付款嘗試或金額不符」',
-		1 === count( $event ) && str_contains( (string) ( $event[0]['data']['message'] ?? '' ), '訂單目前的狀態不能入帳' )
-		&& ! str_contains( (string) ( $event[0]['data']['message'] ?? '' ), '金額不符' ) );
+	if ( d10_core_restores_closed() ) {
+		// YS CART 3.0.4 起：逾時的訂單收到驗證過的付款會恢復成已付款，錢收進訂單，不用人工處理。
+		fu_check( 'ACK-2 重送（YS CART 3.0.4 起）：200 恢復成已付款一次、店家通知一次、不記遲到帳本；再重送 200 冪等（idempotent_noop）',
+			200 === $retry->get_status() && 'mark_paid' === fu_action( $retry ) && 200 === $dup->get_status() && 'idempotent_noop' === fu_action( $dup )
+			&& d10_restored_once( 602, 'timeout', 'TACK602' ) );
+		fu_check( 'ACK-2 重送（YS CART 3.0.4 起）：CRITICAL 仍只有第一次沒寫入那一筆', 1 === count( $crit ) );
+	} else {
+		// 合併整合：成功款沒入帳、第一次記進帳本時另記一筆 CRITICAL（錢收了要人工處理）；同一筆的重送（帳本已有）不再記。
+		$event = array_values( array_filter( D10::$events, static fn( array $e ): bool => 602 === $e['order_id'] && 'jkopay_late_payment' === $e['action'] ) );
+		fu_check( 'ACK-2 重送：200 payment_held、帳本一筆（lifecycle_rejected）、第一次記帳時一筆 CRITICAL；再重送仍一筆、不入帳、不再記 CRITICAL',
+			200 === $retry->get_status() && 'payment_held' === fu_action( $retry ) && 200 === $dup->get_status()
+			&& [ 'lifecycle_rejected' ] === fu_reasons( 602 ) && 0 === D10::paid_transitions( 602 ) && 2 === count( $crit )
+			&& str_contains( (string) ( $crit[1]['message'] ?? '' ), '已記帳待人工處理' ) && 'recorded' === ( $crit[1]['context']['ledger'] ?? null ) );
+		fu_check( 'ACK-2 訂單事件寫一次，訊息照原因寫（訂單狀態不能入帳），不寫成「不屬於目前付款嘗試或金額不符」',
+			1 === count( $event ) && str_contains( (string) ( $event[0]['data']['message'] ?? '' ), '訂單目前的狀態不能入帳' )
+			&& ! str_contains( (string) ( $event[0]['data']['message'] ?? '' ), '金額不符' ) );
+	}
 	fu_check( 'ACK-2 整格的 log（第一次與兩次重送）不含簽章、原始 body 或金鑰', fu_clean_logs( fu_sig( $tx ) ) );
 } );
 

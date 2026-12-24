@@ -5,7 +5,7 @@
   "release": {
     "entry": "ys-cart-jkopay.php",
     "constant": "YS_CART_JKOPAY_VERSION",
-    "version": "1.1.11"
+    "version": "1.1.12"
   },
   "bundle": {
     "root": "vendor/yangsheep/ys-plugin-hub-client",
@@ -113,6 +113,6 @@
   },
   "integrity": {
     "form": "recursively-key-sorted-minified-json-utf8-lf-with-manifest_sha256-empty",
-    "manifest_sha256": "935771325a98fbb505a72384bd376113fdb04107703fd088de0336ba8a0faf64"
+    "manifest_sha256": "1b62d67881fb29f1798d1d9bb109cc4f1d487afac727dad84951a7f93ad23374"
   }
 }

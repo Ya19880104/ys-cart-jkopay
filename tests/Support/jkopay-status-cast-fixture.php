@@ -47,6 +47,17 @@ namespace {
         public static int $find_throws = 0;
         /** 合併整合：接下來幾次 Core 狀態轉換丟例外（模擬入帳途中丟例外）。 */
         public static int $transition_throws = 0;
+        /** @var list<int> 核心恢復已結束的訂單之後，請結算政策寄店家信的訂單（依序）。 */
+        public static array $restored = [];
+        /** 這棵核心收到驗證過的付款時，會不會把已結束的訂單恢復成已付款（YS CART 3.0.4 起會，更早的留在原狀態）。cast_require_plugin() 之後才能問。 */
+        public static function core_restores_closed(): bool { return defined( 'YS_ECOMMERCE_VERSION' ) && version_compare( (string) YS_ECOMMERCE_VERSION, '3.0.4', '>=' ); }
+        /** 已結束的訂單由這一筆付款恢復成已付款：入帳一次、Core 收據一筆、恢復標記記著原狀態、店家信請寄一次；沒有遲到帳本與事件。 */
+        public static function restored_once( string $from, string $trade = 'T-7' ): bool {
+            $detail = self::detail(); $marks = $detail['_ys_payment_settlement']['paid_after_close_restored'] ?? null;
+            return 'processing' === self::$row['status'] && 1 === self::$paid_transitions && 1 === self::$effect_calls && 1 === count( $detail['_ys_payment_effects'] ?? [] )
+                && $trade === self::$row['gateway_trade_no'] && is_array( $marks ) && 1 === count( $marks ) && $from === ( $marks[ hash( 'sha256', 'payment|' . $trade ) ]['from'] ?? null )
+                && [ 7 ] === self::$restored && [] === ( $detail['_ys_jkopay_late_settlements'] ?? [] ) && [] === self::$events;
+        }
         /**
          * 合併整合：回呼預設帶的街口號碼。reset() 是升級前送出的在途單（號碼＝商城單號 YS7T1，付款明細根層記著它），
          * 付款嘗試綁定那條線把它判成舊格式目前嘗試；create() 綁新號成功後改成新號（YSJ7A…）。
@@ -90,7 +101,7 @@ namespace {
             self::$logs = self::$actions = self::$queries = [];
             self::$paid_transitions = self::$transition_attempts = self::$transition_errors = self::$http_calls = self::$effect_calls = self::$lookups = 0;
             self::$unconfigured = self::$event_fail = self::$mail_throw = self::$mail_false = false;
-            self::$events = self::$mails = [];
+            self::$events = self::$mails = self::$restored = [];
             self::$templates = [ 'admin_payment_received_after_close' ];
             self::$mail_attempts = self::$find_throws = self::$transition_throws = 0;
             self::$store_email = null;
@@ -312,12 +323,14 @@ namespace {
      * 合併整合：載入外掛類別。付款嘗試綁定那條線多了付款嘗試（號碼歸屬）與最低核心版本兩個類別；
      * 最低核心版本讀核心的版本常數，照 --core-root 匯出的 ys-cart.php 定義（讀不到就不定義＝視為未達）。
      * 較早的外掛樹沒有的檔不載入。
+     * 核心 3.0.5 起付款明細用 YSPaymentDetailJson 解碼，有這個檔就一起載入。
      */
     function cast_require_plugin( string $plugin, string $core ): void {
         if ( ! defined( 'YS_ECOMMERCE_VERSION' ) && is_file( $core . '/ys-cart.php' )
             && 1 === preg_match( "/define\\(\\s*'YS_ECOMMERCE_VERSION',\\s*'([^']+)'\\s*\\)/", (string) file_get_contents( $core . '/ys-cart.php' ), $match ) ) {
             define( 'YS_ECOMMERCE_VERSION', $match[1] );
         }
+        if ( is_file( $core . '/src/Services/Payment/YSPaymentDetailJson.php' ) ) { require_once $core . '/src/Services/Payment/YSPaymentDetailJson.php'; }
         foreach ( [ 'Gateway/Jkopay/YSJkopayCoreRequirement.php', 'Gateway/Jkopay/YSJkopayPaymentAttempt.php', 'Gateway/Jkopay/YSJkopayStatus.php', 'Gateway/Jkopay/YSJkopayPaymentObservation.php', 'Gateway/Jkopay/YSJkopayDuplicatePayment.php', 'Gateway/Jkopay/YSJkopayLatePaid.php' ] as $relative ) { if ( is_file( $plugin . '/src/' . $relative ) ) { require_once $plugin . '/src/' . $relative; } }
         foreach ( [ 'Gateway/Jkopay/YSJkopayClient.php', 'Gateway/Jkopay/YSJkopayGateway.php', 'Gateway/Jkopay/YSJkopayWebhookHandler.php', 'Gateway/Jkopay/YSJkopayPaymentReconciler.php', 'Api/YSJkopayCallbackController.php' ] as $relative ) { require_once $plugin . '/src/' . $relative; }
     }
@@ -343,6 +356,11 @@ namespace YangSheep\Ecommerce\Models {
             if ( \CastFixture::$find_throws > 0 ) { --\CastFixture::$find_throws; throw new \RuntimeException( 'synthetic order read failure' ); }
             if ( null !== \CastFixture::$before_core_find && [] !== \CastFixture::observations() ) { $seam = \CastFixture::$before_core_find; \CastFixture::$before_core_find = null; $seam(); }
             return 7 === $id ? (object) array_merge( \CastFixture::$row, [ 'payment_detail' => $wpdb->value ] ) : null;
+        }
+        // 核心 3.0.4 起入帳讀單用這個：與 find() 讀同一列，讀取丟例外回 error、查無回 missing。
+        public static function find_checked( int $id ): array {
+            try { $row = self::find( $id ); } catch ( \Throwable $error ) { return [ 'status' => 'error', 'error' => 'lookup_query_failed' ]; }
+            return null === $row ? [ 'status' => 'missing' ] : [ 'status' => 'found', 'order' => $row ];
         }
         // 與四個 Core 釘值相同：經由 $wpdb->get_row( prepare( ... order_number = %s ) )，無快取。
         public static function find_by_number( string $number ): ?object { global $wpdb; $row = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . self::table() . ' WHERE order_number = %s', $number ) ); return $row ? self::find( (int) $row->id ) : null; }
@@ -381,6 +399,26 @@ namespace YangSheep\Ecommerce\Security {
 }
 namespace YangSheep\Ecommerce\Services\Payment {
     class YSPaidEffectsShutdownBatch { public static function enqueue( int $id ): void {} }
+    // 核心 3.0.5 起入帳與晚到款紀錄直接用到的兩個類別（正式站一定有）；更早的核心不走那幾處，維持不定義。
+    // 恢復標記照核心的鍵寫；店家信只記有請它寄、當場算寄出，所以從不回報有待補寄的信。
+    // 核心自己的擋下付款紀錄與名稱對照不在本測具範圍：不寫明細、不寄信，名稱回付款方式代碼。
+    if ( '' !== $GLOBALS['cast_core_root'] && is_file( $GLOBALS['cast_core_root'] . '/src/Services/Payment/YSPaymentLateSuccess.php' ) ) {
+        class YSPaymentSettlementPolicy {
+            public const CLOSED_UNPAID_STATUSES = [ 'cancelled', 'failed', 'timeout', 'abnormal', 'trash', 'refunded' ];
+            public static function has_pending_restore_notice( mixed $detail ): bool { return false; }
+            public static function with_paid_after_close_restore( array $detail, string $from_status, array $facts, int $now ): array {
+                $detail['_ys_payment_settlement']['paid_after_close_restored'][ hash( 'sha256', 'payment|' . trim( (string) ( $facts['trade_no'] ?? '' ) ) ) ] ??= [ 'from' => $from_status, 'at' => $now ];
+                return $detail;
+            }
+            public static function notify_paid_restored( int $order_id ): bool { \CastFixture::$restored[] = $order_id; return true; }
+            public static function with_observed_payment( array $detail, mixed ...$args ): array { return $detail; }
+            public static function notify_blocked_payment( mixed ...$args ): bool { return true; }
+            public static function notify_unmatched_payment( mixed ...$args ): bool { return true; }
+        }
+        class YSOrderPaymentMethodDisplay {
+            public static function name( object $order, ?string $method = null, mixed ...$args ): string { return $method ?? (string) ( $order->payment_method ?? '' ); }
+        }
+    }
 }
 namespace YangSheep\Ecommerce\Services\Checkout {
     class YSCheckoutTransactionFence {
@@ -495,7 +533,12 @@ namespace {
         foreach ( [ 'amount', 'closed' ] as $rejection ) {
             CastFixture::reset(); if ( 'closed' === $rejection ) { CastFixture::$row['status'] = 'cancelled'; }
             $response = CastFixture::call( CastFixture::callback( 0, true, 'amount' === $rejection ? '1' : '100' ) );
-            CastFixture::check( 'CORE-REJECT', $rejection . ' has provider observation receipt and no false Core payment receipt', 0 === CastFixture::$paid_transitions && CastFixture::has_observation() && ! isset( CastFixture::detail()['_ys_payment_effects'] ) );
+            if ( 'closed' === $rejection && CastFixture::core_restores_closed() ) {
+                CastFixture::check( 'CORE-RESTORE-CLOSED', 'YS CART 3.0.4+: a verified payment on a cancelled order restores it to paid once, with one Core receipt and no late-payment record', 200 === $response->get_status() && CastFixture::restored_once( 'cancelled' ) && CastFixture::has_observation(), [ 'http' => $response->get_status(), 'data' => $response->get_data(), 'row' => CastFixture::$row ] );
+                continue;
+            }
+            // 回 200 才算「擋下並記好」；回 500 是處理途中出錯，也不會入帳，不能當成擋下。
+            CastFixture::check( 'CORE-REJECT', $rejection . ' has provider observation receipt and no false Core payment receipt', 200 === $response->get_status() && 0 === CastFixture::$paid_transitions && CastFixture::has_observation() && ! isset( CastFixture::detail()['_ys_payment_effects'] ) );
         }
         foreach ( [ 'query_errors' => 1, 'lost_queries' => 100 ] as $fault => $count ) {
             CastFixture::reset(); $wpdb->{$fault} = $count; $response = CastFixture::call( CastFixture::callback() );

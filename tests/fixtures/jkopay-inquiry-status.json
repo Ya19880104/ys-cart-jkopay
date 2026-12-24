@@ -281,6 +281,9 @@
     },
     {
       "name": "官方 100 付款失敗判 failed，不是已付",
+      "detail": {
+        "mer_trade_no": "YS7T1"
+      },
       "response": {
         "result": "000",
         "message": null,
@@ -296,6 +299,24 @@
         }
       },
       "action": "failed"
+    },
+    {
+      "name": "官方 100 付款失敗、舊版沒有存付款編號：hold",
+      "response": {
+        "result": "000",
+        "message": null,
+        "result_object": {
+          "transactions": [
+            {
+              "platform_order_id": "YS7T1",
+              "tradeNo": "T-7",
+              "status": 100,
+              "final_price": "100"
+            }
+          ]
+        }
+      },
+      "action": "hold"
     },
     {
       "name": "官方 100 付款失敗但交易號與已記錄的不同：hold",

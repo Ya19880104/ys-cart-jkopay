@@ -35,6 +35,11 @@ namespace {
         class_alias( CastUnusedReconciler::class, 'YangSheep\\Ecommerce\\Services\\Payment\\Reconcilers\\YSShoplinePaymentReconciler' );
         // 合併整合：外掛類別改由夾具統一載入（多了付款嘗試與最低核心版本）。
         cast_require_plugin( $plugin, $core );
+        // YS CART 3.0.4 起，已結束的訂單收到付款會恢復成已付款；先前已收過款的單例外，判斷在退款資格類別（看付款時間）。
+        // 正式站由自動載入器載入，這裡逐一載入。
+        if ( CastFixture::core_restores_closed() ) {
+            foreach ( [ 'Gateways/YSPaymentCollectionMode.php', 'Services/Payment/YSDeferredCollection.php', 'Services/Order/YSOrderRefundEligibility.php' ] as $relative ) { if ( is_file( $core . '/src/' . $relative ) ) { require_once $core . '/src/' . $relative; } }
+        }
 
         // 現行 Core 形狀走 Core 中央店家信；2.61.7 形狀走 wp_mail。
         $core_mail = '' === $GLOBALS['cast_mailer_shape'];
@@ -259,10 +264,11 @@ namespace {
 
         // 關單（先前收過款）交給 Core：外掛不自寫備註、不自寄信，照原本留未入帳紀錄。
         // 合併整合：未入帳紀錄改成遲到付款帳本＋訂單事件 jkopay_late_payment（原因：訂單目前的狀態不能入帳）。
-        $arrange( 'cancelled', 'ys_ec_ecpay', 'EC-1' ); $response = $call( CastFixture::callback() ); $late = $late_events();
+        // 先前收過款的單有付款時間；YS CART 3.0.4 起靠它分辨這是重複付款，訂單不恢復。
+        $arrange( 'cancelled', 'ys_ec_ecpay', 'EC-1' ); CastFixture::$row['paid_at'] = '2026-12-06 03:20:00'; $response = $call( CastFixture::callback() ); $late = $late_events();
         CastFixture::check( 'DUP-CLOSED-TO-CORE', 'a closed order is left to Core: no add-on duplicate notes or mail, the late-payment record remains', $is_ack( $response ) && 'payment_held' === $action( $response ) && 0 === count( $notes() ) && 0 === count( CastFixture::$mails )
             && null === $book() && 1 === count( $late ) && 'lifecycle_rejected' === ( $late[0]['data']['reason'] ?? null ) && 'T-7' === ( $late[0]['data']['trade_no'] ?? null )
-            && 0 === CastFixture::$paid_transitions && 'cancelled' === CastFixture::$row['status'], [ 'data' => $response->get_data() ] + $state() );
+            && 0 === CastFixture::$paid_transitions && 'cancelled' === CastFixture::$row['status'] && [] === CastFixture::$restored, [ 'data' => $response->get_data() ] + $state() );
 
         // 已付款（有 Core 收據）、同一個街口交易號：不是重複付款，Core 冪等收下。
         foreach ( [ 'processing', 'completed' ] as $status ) {

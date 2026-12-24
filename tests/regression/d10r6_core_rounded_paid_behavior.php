@@ -196,11 +196,18 @@ r6_cell( 'R6 整數金額訂單（對照）', static function (): void {
 
 r6_cell( 'R6 已結束的小數訂單', static function (): void {
 	D10::$settings['price_rounding'] = 'floor';
-	// 187：送出 500.50 → 500 後訂單被取消；付款成功通知 500 元。Core 因為訂單已結束拒收時，原因不是小數取整。
+	// 187：送出 500.50 → 500 後訂單被取消；付款成功通知 500 元。YS CART 3.0.4 起恢復成已付款（實收取整照收）；
+	// 更早的核心因為訂單已結束拒收，原因不是小數取整。
 	$m187 = r6_first( 187, [ 'total' => '500.50' ] );
 	D10::$rows[187]['status'] = 'cancelled';
 	\YangSheep\Ecommerce\Models\YSOrder::forget( 187 );
 	$reply  = d10_callback( d10_tx( $m187, 0, 'TX187', '500' ) );
+	if ( d10_core_restores_closed() ) {
+		$rounded = D10::detail( 187 )['ys_rounded_paid_amount'] ?? null;
+		r6_check( 'R6 已取消的小數訂單收到付款成功通知（YS CART 3.0.4 起）：回 200、恢復成已付款一次，Core 記下實收 500 元，沒有遲到帳本',
+			'' !== $m187 && 200 === $reply->get_status() && d10_restored_once( 187, 'cancelled', 'TX187' ) && 500 === ( $rounded['paid_amount'] ?? null ) );
+		return;
+	}
 	$ledger = D10::ledger( 187 );
 	r6_check( 'R6 已取消的小數訂單收到付款成功通知：回 200、不入帳，記一筆遲到帳本，原因是 lifecycle_rejected（Core 因為訂單已結束拒收，不是小數取整）',
 		'' !== $m187 && 200 === $reply->get_status() && 0 === D10::paid_transitions( 187 ) && 1 === count( $ledger )

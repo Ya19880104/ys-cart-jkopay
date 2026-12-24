@@ -7,7 +7,7 @@
  * --plugin-root 指向要測的外掛樹（預設本 repo）。外掛的 client 也是原始碼，只有 wp_remote_post 是替身。
  *
  * 替身：WP 函式、訂單列 SQL（只解析本測具會遇到的 SELECT／UPDATE 形狀，其他一律丟例外）、街口 HTTP、
- * 訂單事件、店家通知、付款後效果、續約結算路徑的兩個訂閱類別（只到 Core 回 stale 為止，見 Services\Subscription 段）。
+ * 訂單事件、店家通知、付款後效果、續約結算路徑的擁有者交易（只到 Core 回 stale 為止，見 Services\Subscription 段）。
  * 不連資料庫、不連街口、不讀任何站台設定或金鑰。
  */
 
@@ -48,6 +48,8 @@ namespace {
 		public static array $event_keys = [];
 		public static array $notices = [];
 		public static array $notice_keys = [];
+		/** @var list<int> 核心恢復已結束的訂單之後，請結算政策寄店家信的訂單（依序）。 */
+		public static array $restored = [];
 		public static array $transitions = [];
 		public static array $writes = [];
 		/** @var list<callable(int,array,string):?string> */
@@ -130,6 +132,7 @@ namespace {
 			self::$event_keys = [];
 			self::$notices = [];
 			self::$notice_keys = [];
+			self::$restored = [];
 			self::$transitions = [];
 			self::$writes = [];
 			self::$update_hooks = [];
@@ -873,6 +876,24 @@ namespace YangSheep\Ecommerce\Services\Payment {
 				return true;
 			}
 			public static function notify_unpaid_after_processing( mixed ...$args ): bool { return false; }
+			/**
+			 * YS CART 3.0.4 起：已結束的訂單收到驗證過的付款會恢復成已付款，恢復標記跟狀態同一句寫入。
+			 * 替身照核心的鍵寫標記（原狀態、時間）；訂單備註與現金事實不在本測具範圍。
+			 */
+			public static function with_paid_after_close_restore( array $detail, string $from_status, array $facts, int $now ): array {
+				$trade = is_string( $facts['trade_no'] ?? null ) ? trim( $facts['trade_no'] ) : '';
+				if ( '' === $trade || ! in_array( $from_status, self::CLOSED_UNPAID_STATUSES, true ) ) {
+					return $detail;
+				}
+				$detail['_ys_payment_settlement']['paid_after_close_restored'][ hash( 'sha256', 'payment|' . $trade ) ] ??= [ 'from' => $from_status, 'at' => $now ];
+				return $detail;
+			}
+			/** 恢復後的店家信：只記有請它寄；當場算寄出，所以從不回報有待補寄的信。 */
+			public static function notify_paid_restored( int $order_id ): bool {
+				\D10::$restored[] = $order_id;
+				return true;
+			}
+			public static function has_pending_restore_notice( mixed $detail ): bool { return false; }
 		}
 	}
 }
@@ -894,36 +915,14 @@ namespace YangSheep\Ecommerce\Services\Subscription {
 	 * 不符就回 stale。所以分流時 find() 留在請求內快取的列，Core 回 stale 時還在。
 	 *
 	 * 這裡只照真 Core 重現 lifecycle 在 stale 之前會用到的部分，讓 Core 自己的 settle_owned_renewal_payment() 原碼跑起來：
-	 *   - YSSubscriptionSettlementSchedule：兩個結算鍵、已付款狀態清單，legacy_payment_detail() 照 Core 原碼。
+	 *   - YSSubscriptionSettlementSchedule 用 Core 原始碼（結算鍵、已付款狀態清單、legacy_payment_detail()，3.0.6 起入帳還會問
+	 *     settlement_payment_identity()），由下面的自動載入器載入。
 	 *   - YSSubscriptionSettlementTransaction::prepare()：直接 SQL 讀整列（不 forget、不碰快取），回 Core 的形狀。
 	 *     真 Core 另外驗連線閒置與資料表對照，這裡不模擬；保管（db／fence）路徑不在本夾具範圍，回 null。
 	 *   - accept_paid() 之後的擁有者交易不在本夾具範圍，呼叫就丟例外（測格只走到 stale）。
 	 *
 	 * 只有續訂單（帳期欄位或明細 type）會走到；其他測格的訂單都不是續訂單，行為不變。Core 2.69.9 沒有這條路，不會呼叫。
 	 */
-	if ( ! class_exists( YSSubscriptionSettlementSchedule::class, false ) ) {
-		final class YSSubscriptionSettlementSchedule {
-			public const CONTRACT_KEY           = 'ys_renewal_schedule_contract';
-			public const SETTLEMENT_KEY         = 'ys_renewal_schedule_settlement';
-			public const SETTLED_ORDER_STATUSES = [ 'paid', 'processing', 'completed', 'awaiting_ship', 'shipping', 'shipped' ];
-
-			/** 照 Core 原碼：原始位元組是 JSON 物件、而且兩個結算鍵都不存在才是 legacy（回明細），其他回 null。 */
-			public static function legacy_payment_detail( mixed $raw ): ?array {
-				if ( ! is_string( $raw ) || ! str_starts_with( ltrim( $raw ), '{' ) ) {
-					return null;
-				}
-				try {
-					$detail = json_decode( $raw, true, 512, JSON_THROW_ON_ERROR );
-				} catch ( \Throwable $error ) {
-					unset( $error );
-					return null;
-				}
-				return is_array( $detail ) && ! array_key_exists( self::CONTRACT_KEY, $detail )
-					&& ! array_key_exists( self::SETTLEMENT_KEY, $detail ) ? $detail : null;
-			}
-		}
-	}
-
 	if ( ! class_exists( YSSubscriptionSettlementTransaction::class, false ) ) {
 		final class YSSubscriptionSettlementTransaction {
 			/** @return array{db:object,idle:array,tables:array,order:array<string,mixed>,external_fence:null}|null */
@@ -981,6 +980,10 @@ namespace {
 		}
 		if ( ( $prefix . 'Core\\Provider\\YSProviderLifecycleState' === $class && empty( $GLOBALS['d10_real_lifecycle'] ) )
 			|| ( $prefix . 'Utils\\YSPriceHelper' === $class && ! empty( $GLOBALS['d10_no_price_helper'] ) ) ) {
+			return;
+		}
+		// 恢復已結束的訂單時重扣庫存（YS CART 3.0.6 起）要真的資料庫交易，不在夾具範圍；載不到時核心走一般的狀態寫入。
+		if ( $prefix . 'Services\\Payment\\YSPaidAfterCloseRestock' === $class && empty( $GLOBALS['d10_core_settlement_policy'] ) ) {
 			return;
 		}
 		$path = D10::$core_root . '/src/' . str_replace( '\\', '/', substr( $class, strlen( $prefix ) ) ) . '.php';
@@ -1145,6 +1148,22 @@ namespace {
 	function d10_expire( int $order_id, string $status = 'timeout' ): void {
 		D10::set_detail( $order_id, \YangSheep\Ecommerce\Services\Payment\YSPaymentDispatch::settle_in_detail( D10::detail( $order_id ), 'failed' ) );
 		D10::$rows[ $order_id ]['status'] = $status;
+	}
+
+	/** 這棵核心收到驗證過的付款時，會不會把已結束的訂單恢復成已付款（YS CART 3.0.4 起會，更早的留在原狀態）。 */
+	function d10_core_restores_closed(): bool {
+		return defined( 'YS_ECOMMERCE_VERSION' ) && version_compare( (string) YS_ECOMMERCE_VERSION, '3.0.4', '>=' );
+	}
+
+	/** 已結束的訂單由這一筆付款恢復成已付款：入帳一次、恢復標記記著原狀態、店家信請寄一次；沒有遲到帳本與事件，也沒有「沒收進訂單」的通知。 */
+	function d10_restored_once( int $order_id, string $from, string $trade_no ): bool {
+		$marks = D10::detail( $order_id )['_ys_payment_settlement']['paid_after_close_restored'] ?? null;
+		return 'processing' === D10::status( $order_id ) && 1 === D10::paid_transitions( $order_id )
+			&& $trade_no === ( D10::$rows[ $order_id ]['gateway_trade_no'] ?? null )
+			&& is_array( $marks ) && 1 === count( $marks ) && $from === ( $marks[ hash( 'sha256', 'payment|' . $trade_no ) ]['from'] ?? null )
+			&& 1 === count( array_keys( D10::$restored, $order_id, true ) )
+			&& [] === D10::ledger( $order_id ) && 0 === D10::events_for( $order_id, 'jkopay_late_payment' )
+			&& [] === array_filter( D10::$notices, static fn( array $n ): bool => $trade_no === $n['transaction'] );
 	}
 
 	/**

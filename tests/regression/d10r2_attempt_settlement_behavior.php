@@ -130,11 +130,16 @@ r2_cell( 'X10 付款通知與逾時收尾同時發生', static function (): void
 		$expired && 500 === $r->get_status() && 'timeout' === D10::status( 170 ) && 0 === D10::paid_transitions( 170 )
 		&& [] === D10::ledger( 170 ) && [] === r2_hook_actions( 170 ) );
 	$retry = d10_callback( d10_tx( $n, 0, 'TA170', '500' ) );
-	$ledger = D10::ledger( 170 );
-	r2_check( 'X10 街口重送後：200、payment_held、帳本一筆（lifecycle_rejected）、訂單事件一筆、店家通知一次，仍不入帳',
-		200 === $retry->get_status() && 'payment_held' === r2_action( $retry ) && 1 === count( $ledger )
-		&& 'lifecycle_rejected' === ( $ledger[0]['reason'] ?? null ) && 1 === D10::events_for( 170, 'jkopay_late_payment' )
-		&& 1 === r2_notices( 'TA170' ) && 'timeout' === D10::status( 170 ) && 0 === D10::paid_transitions( 170 ) );
+	if ( d10_core_restores_closed() ) {
+		r2_check( 'X10 街口重送後（YS CART 3.0.4 起）：200、逾時的訂單恢復成已付款一次、店家通知一次、不記遲到帳本，hook 發一次',
+			200 === $retry->get_status() && 'mark_paid' === r2_action( $retry ) && d10_restored_once( 170, 'timeout', 'TA170' ) && [ 'mark_paid' ] === r2_hook_actions( 170 ) );
+	} else {
+		$ledger = D10::ledger( 170 );
+		r2_check( 'X10 街口重送後：200、payment_held、帳本一筆（lifecycle_rejected）、訂單事件一筆、店家通知一次，仍不入帳',
+			200 === $retry->get_status() && 'payment_held' === r2_action( $retry ) && 1 === count( $ledger )
+			&& 'lifecycle_rejected' === ( $ledger[0]['reason'] ?? null ) && 1 === D10::events_for( 170, 'jkopay_late_payment' )
+			&& 1 === r2_notices( 'TA170' ) && 'timeout' === D10::status( 170 ) && 0 === D10::paid_transitions( 170 ) );
+	}
 
 	// 對照：搶先的是同一筆付款通知的另一個投遞。
 	[ $m ] = r2_first( 171 );
@@ -202,11 +207,18 @@ r2_cell( 'X06 帳本寫失敗', static function (): void {
 	D10::$update_hooks[] = static fn( int $id, array $set, string $sql ): ?string => 113 === $id && 'transition_with_detail' !== $sql ? 'fail' : null;
 	$fail = d10_callback( d10_tx( $n, 0, 'TA113', '500' ) );
 	D10::$update_hooks = [];
+	$held_open = 'cancelled' === D10::status( 113 ) && 0 === D10::paid_transitions( 113 ) && [] === D10::ledger( 113 );
 	$retry = d10_callback( d10_tx( $n, 0, 'TA113', '500' ) );
-	d10_callback( d10_tx( $n, 0, 'TA113', '500' ) );
-	r2_check( 'X06d 已取消訂單收到目前號碼付款、帳本先失敗後成功：先 500 後 200、帳本一筆、店家通知一次、狀態不變',
-		500 === $fail->get_status() && 200 === $retry->get_status() && 1 === count( D10::ledger( 113 ) )
-		&& 1 === r2_notices( 'TA113' ) && 'cancelled' === D10::status( 113 ) && 0 === D10::paid_transitions( 113 ) );
+	$again = d10_callback( d10_tx( $n, 0, 'TA113', '500' ) );
+	if ( d10_core_restores_closed() ) {
+		r2_check( 'X06d 已取消訂單收到目前號碼付款、付款明細先寫不進去（YS CART 3.0.4 起）：先 500、訂單不動；重送 200 恢復成已付款一次、店家通知一次，再重送冪等',
+			500 === $fail->get_status() && $held_open && 200 === $retry->get_status() && 'mark_paid' === r2_action( $retry )
+			&& 200 === $again->get_status() && 'idempotent_noop' === r2_action( $again ) && d10_restored_once( 113, 'cancelled', 'TA113' ) );
+	} else {
+		r2_check( 'X06d 已取消訂單收到目前號碼付款、帳本先失敗後成功：先 500 後 200、帳本一筆、店家通知一次、狀態不變',
+			500 === $fail->get_status() && $held_open && 200 === $retry->get_status() && 1 === count( D10::ledger( 113 ) )
+			&& 1 === r2_notices( 'TA113' ) && 'cancelled' === D10::status( 113 ) && 0 === D10::paid_transitions( 113 ) );
+	}
 } );
 
 // =============================================================================

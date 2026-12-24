@@ -399,7 +399,7 @@ class YSJkopaySettings {
      *
      * 怎麼分辨是誰關的：店家在「金流設置」關掉時，YS CART 會先把街口從結帳清單拿掉；設定頁關閉不動清單（沒存過「金流設置」時
      * 沒有清單，等於都在）。所以清單裡還有街口才打開，清單讀不懂就不動。供應商正開著時，打開會讓結帳頁立刻出現街口，
-     * 還要金鑰已填。清單這次讀不到、或寫不進去時不記，下次再檢查。
+     * 還要金鑰已填。設定或清單這次讀不到、或寫不進去時不記，下次再檢查。
      */
     public static function restore_method_closed_by_settings_page(): void {
         if ( wp_doing_ajax() || ! class_exists( YSProviderLifecycleState::class ) || ! method_exists( YSPaymentMethodSwitch::class, 'checkout_list_state' ) ) {
@@ -411,15 +411,26 @@ class YSJkopaySettings {
         }
 
         try {
+            $saved = self::read_restore_settings();
+            if ( null === $saved || '1' === ( $saved[ self::METHOD_RESTORED_KEY ] ?? '' ) ) {
+                return;
+            }
             $method_id = YSJkopayGateway::GATEWAY_ID;
-            $row       = YSProviderLifecycleState::get_methods_state( 'payment', true )[ $method_id ] ?? null;
+            $methods   = json_decode( $saved[ YSProviderLifecycleState::methods_key( 'payment' ) ] ?? '', true );
+            $row       = is_array( $methods ) ? ( $methods[ $method_id ] ?? null ) : null;
             if ( is_array( $row ) && array_key_exists( 'enabled', $row ) && ! YSProviderLifecycleState::truthy( $row['enabled'] ) ) {
                 $checkout = YSPaymentMethodSwitch::checkout_list_state( $ec );
                 if ( YSPaymentMethodSwitch::LIST_READ_FAILED === $checkout['status'] ) {
                     return;
                 }
-                $provider_on = YSProviderLifecycleState::is_provider_enabled( 'ys_jkopay', Plugin::manifest(), true );
-                if ( YSPaymentMethodSwitch::in_list( $checkout['list'], $method_id ) && ( ! $provider_on || ( new YSJkopayClient() )->is_configured() ) ) {
+                $provider_on = YSProviderLifecycleState::truthy( $saved[ YSProviderLifecycleState::provider_key( 'ys_jkopay' ) ] ?? $saved[ self::SETTING_KEYS['enabled'] ] ?? '' );
+                $client      = new YSJkopayClient( [
+                    'test_mode'  => '1',
+                    'store_id'   => $saved[ self::SETTING_KEYS['store_id'] ] ?? '',
+                    'api_key'    => $saved[ self::SETTING_KEYS['api_key'] ] ?? '',
+                    'secret_key' => $saved[ self::SETTING_KEYS['secret_key'] ] ?? '',
+                ] );
+                if ( YSPaymentMethodSwitch::in_list( $checkout['list'], $method_id ) && ( ! $provider_on || $client->is_configured() ) ) {
                     if ( ! self::save_method_enabled( true ) ) {
                         return;
                     }
@@ -430,6 +441,32 @@ class YSJkopaySettings {
         } catch ( \Throwable $error ) {
             return;
         }
+    }
+
+    /**
+     * 上面那次檢查要看的設定，一次讀完。YS CART 的 get_setting() 讀取失敗時回預設值，跟「沒有設定」分不出來，所以直接查設定表。
+     *
+     * @return array<string,string>|null 有值的設定；null＝這次讀不到
+     */
+    private static function read_restore_settings(): ?array {
+        global $wpdb;
+        $keys = [
+            self::METHOD_RESTORED_KEY,
+            YSProviderLifecycleState::methods_key( 'payment' ),
+            YSProviderLifecycleState::provider_key( 'ys_jkopay' ),
+            self::SETTING_KEYS['enabled'],
+            self::SETTING_KEYS['store_id'],
+            self::SETTING_KEYS['api_key'],
+            self::SETTING_KEYS['secret_key'],
+        ];
+        $rows = $wpdb->get_results( $wpdb->prepare(
+            'SELECT setting_key, setting_value FROM ' . $wpdb->prefix . YS_ECOMMERCE_TABLE_PREFIX . 'settings WHERE setting_key IN ( ' . implode( ', ', array_fill( 0, count( $keys ), '%s' ) ) . ' )',
+            ...$keys
+        ) );
+        if ( '' !== (string) $wpdb->last_error || ! is_array( $rows ) ) {
+            return null;
+        }
+        return array_filter( array_column( $rows, 'setting_value', 'setting_key' ), 'is_string' );
     }
 
     /**

@@ -30,6 +30,8 @@ namespace {
 		/** @var list<array{0:string,1:string}> */
 		public static array $logs = [];
 		public static bool $list_unreadable = false;
+		/** @var list<string> 這些鍵讀不到：YS CART 的 get_setting() 回預設值，直接查設定表回資料庫錯誤 */
+		public static array $unreadable = [];
 		public static string $referer = '';
 
 		public static function write( string $key, string $value ): bool {
@@ -54,6 +56,16 @@ namespace {
 			return array_key_exists( $args[0], Shop::$settings ) ? (object) [ 'setting_value' => Shop::$settings[ $args[0] ] ] : null;
 		}
 		public function get_var( array $args ): ?string { return Shop::$settings[ $args[0] ] ?? null; }
+		public function get_results( array $keys ): array {
+			$this->last_error = [] === array_intersect( $keys, Shop::$unreadable ) ? '' : 'Lost connection to MySQL server during query';
+			$rows             = [];
+			foreach ( '' === $this->last_error ? $keys : [] as $key ) {
+				if ( array_key_exists( $key, Shop::$settings ) ) {
+					$rows[] = (object) [ 'setting_key' => $key, 'setting_value' => Shop::$settings[ $key ] ];
+				}
+			}
+			return $rows;
+		}
 	}
 
 	function __( string $text, string $domain = 'default' ): string { return $text; }
@@ -116,7 +128,7 @@ namespace YangSheep\Ecommerce {
 	final class YSEcommerce {
 		private static ?self $instance = null;
 		public static function get_instance(): self { return self::$instance ??= new self(); }
-		public function get_setting( string $key, mixed $default = null ): mixed { return \Shop::$settings[ $key ] ?? $default; }
+		public function get_setting( string $key, mixed $default = null ): mixed { return in_array( $key, \Shop::$unreadable, true ) ? $default : ( \Shop::$settings[ $key ] ?? $default ); }
 		public function update_setting( string $key, mixed $value ): bool { return \Shop::write( $key, (string) $value ); }
 		public function forget_setting( string $key ): void {}
 		public function forget_setting_for_table( string $table, string $key ): void {}
@@ -309,6 +321,7 @@ namespace {
 		Shop::$settings = $settings + [ METHODS => (string) json_encode( [ 'bank_transfer' => $other ] ) ];
 		Shop::$writes   = Shop::$logs = Shop::$broken = [];
 		Shop::$list_unreadable = false;
+		Shop::$unreadable      = [];
 	};
 	$open      = [ '設定頁' => true, '設定頁開關' => true, '那一列按得動' => true, '那一列開著' => true, '結帳列得出' => true, '說明' => NORMAL ];
 	$closed    = [ '設定頁' => false, '設定頁開關' => false, '那一列按得動' => false, '結帳列得出' => false, '說明' => REFUNDS ];
@@ -435,6 +448,26 @@ namespace {
 	Shop::$broken = [];
 	$visit();
 	$check( [ [], false ] === $skipped && $open === $now(), 'F11 這次寫不進去：不記，下次再做', [ $skipped, $now() ] );
+	foreach ( [
+		'F12 付款方式的開關這次讀不到' => [ METHODS ],
+		'F13 街口金鑰這次讀不到'       => [ 'ys_ec_jkopay_store_id', 'ys_ec_jkopay_api_key', 'ys_ec_jkopay_secret_key' ],
+	] as $label => $keys_down ) {
+		$start( $old( true, $listed ) );
+		Shop::$unreadable = $keys_down;
+		$visit();
+		$skipped          = [ Shop::$writes, $rows()[ JKO ]['enabled'] ];
+		Shop::$unreadable = [];
+		$visit();
+		$check( [ [], false ] === $skipped && $open === $now(), $label . '：先不動、不記，下次再做', [ $skipped, $now() ] );
+	}
+	$start( $old( true, $listed, false ) );
+	Shop::$unreadable = [ PROVIDER ];
+	$visit();
+	$check( [] === Shop::$writes && false === $rows()[ JKO ]['enabled'], 'F14 供應商的開關這次讀不到：不當成關著的，不打開還沒填金鑰的街口', [ Shop::$writes, $rows() ] );
+	$start( [ 'ys_ec_jkopay_method_restored' => '1' ] + $old( true, $listed ) );
+	Shop::$unreadable = [ 'ys_ec_jkopay_method_restored' ];
+	$visit();
+	$check( [] === Shop::$writes && false === $rows()[ JKO ]['enabled'], 'F15 「做過了」的記號這次讀不到：不會再做一次', [ Shop::$writes, $rows() ] );
 
 	// ── 存不進去與開著舊頁面 ──
 	$start( $keys + [ CHECKOUT => $listed ] );

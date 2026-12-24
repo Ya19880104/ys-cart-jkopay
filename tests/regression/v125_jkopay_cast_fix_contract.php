@@ -105,9 +105,16 @@ namespace {
         }
         // 合併整合：不能入帳的成功款記進遲到付款帳本，訂單事件 jkopay_late_payment 同一筆只用一個 key（Core 以 key 去重）、
         // 說明照原因寫；第一次記帳記 CRITICAL，重送不再告警；ACK、不入帳、訂單狀態不動。
+        // 已取消的訂單照核心版本分兩種：YS CART 3.0.4 以前如上；3.0.4 起恢復成已付款，錢收進訂單，不留未入帳紀錄。
         foreach ( [ 'amount' => [ 'pending', '1', 'amount_mismatch' ], 'closed' => [ 'cancelled', '100', 'lifecycle_rejected' ] ] as $case => [ $order_status, $price, $reason ] ) {
             CastFixture::reset(); CastFixture::$row['status'] = $order_status; $request = CastFixture::callback( 0, true, $price );
             $first = $call( $request ); $first_criticals = count( $criticals() ); $second = $call( $request ); $recorded = $events( 'jkopay_late_payment' );
+            if ( 'closed' === $case && CastFixture::core_restores_closed() ) {
+                CastFixture::check( 'K2-CORE-RESTORED-CLOSED', 'YS CART 3.0.4+: a verified payment on a cancelled order restores it to paid once, ACK, no late-payment record, no CRITICAL; the resend is a noop', $is_ack( $first ) && 'mark_paid' === $action( $first )
+                    && $is_ack( $second ) && 'idempotent_noop' === $action( $second ) && CastFixture::restored_once( $order_status ) && 1 === $hooks() && [] === $criticals() && CastFixture::has_observation(),
+                    [ 'first' => $first->get_data(), 'second' => $second->get_data(), 'criticals' => $criticals(), 'restored' => CastFixture::$restored ] + $state() );
+                continue;
+            }
             $keys = array_unique( array_column( $recorded, 'key' ) ); $ledger = CastFixture::detail()['_ys_jkopay_late_settlements'] ?? null;
             CastFixture::check( 'K2-CORE-REJECT-RECORDED', $case . ' rejection: ledger + order event + one CRITICAL, ACK, never paid, same key on resend', $is_ack( $first ) && $is_ack( $second ) && 'payment_held' === $action( $first ) && 'payment_held' === $action( $second )
                 && 0 === CastFixture::$paid_transitions && $order_status === CastFixture::$row['status'] && is_array( $ledger ) && 1 === count( $ledger )

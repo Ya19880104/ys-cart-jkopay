@@ -23,8 +23,9 @@ use YangSheep\Ecommerce\Utils\YSLogger;
  *         寫成訂單備註（YSJkopayPaymentObservation::QUERY_PAID_NOTE），另寫一筆查單成功訂單事件。
  *         交易號無法辨識、與這次嘗試已記錄的不同（只核新格式號碼）、幣別或金額不符時 hold，
  *         訂單事件照寫原因，並給 Core 留一筆「已付款但沒入帳」（YSJkopayLatePaid），Core 不會開放重付。
- *       - 100 付款失敗：判失敗（目前嘗試已記過別筆交易序號時 hold）。之後 Core 開的新嘗試換新號碼，
- *         舊號碼若晚到成功仍照晚到成功流程交 Core 入帳。
+ *       - 100 付款失敗：付款編號、交易序號、金額都和訂單相同時判失敗（目標狀態是取消），Core 照付款期限關單；
+ *         對不上時 hold 並標成沒有付款，見 not_paid()。目前嘗試已記過別筆交易序號時只 hold。
+ *         之後 Core 開的新嘗試換新號碼，舊號碼若晚到成功仍照晚到成功流程交 Core 入帳。
  *       - 101 訂單尚未付款、102 訂單編號不存在、其他：hold（不是付款失敗）。
  */
 final class YSJkopayPaymentReconciler implements YSPaymentReconcilerInterface {
@@ -103,7 +104,7 @@ final class YSJkopayPaymentReconciler implements YSPaymentReconcilerInterface {
 			if ( '' !== $trade_no && '' !== $recorded_trade && $recorded_trade !== $trade_no ) {
 				return YSPaymentReconcileResult::hold( 'JKoPay inquiry failed trade differs from the recorded one.', null, $data );
 			}
-			return YSPaymentReconcileResult::failed( $this->status_detail( $platform_order_id, $trade_no, $status ), 'failed', 'JKoPay inquiry reported a failed payment.', $data );
+			return $this->not_paid( $order, $detail, $platform_order_id, $trade_no, $this->extract_paid_amount( $transaction ), $data );
 		}
 		if ( 0 !== $status ) {
 			return YSPaymentReconcileResult::hold( 'JKoPay inquiry has not confirmed payment.', null, $data );
@@ -148,6 +149,31 @@ final class YSJkopayPaymentReconciler implements YSPaymentReconcilerInterface {
 		}
 
 		return YSPaymentReconcileResult::paid( $payment_detail, 'JKoPay inquiry confirmed payment.', $data );
+	}
+
+	/**
+	 * 付款失敗，請 Core 關單。待付款的訂單，Core 核對付款編號、街口交易序號、金額（付款明細與回覆最外層都要有）都和訂單相同才收下，
+	 * 不收的會一直停在待付款。核對不會過的改回「沒有付款」，由 Core 照等候次數關單：
+	 *   - 街口沒有回金額，或和訂單總額不同（訂單總額有小數時，送給街口的是取整後的金額）；
+	 *   - 訂單或付款明細記著別的交易編號；
+	 *   - 1.1.9 以前送出的付款，付款明細沒有 mer_trade_no。
+	 *
+	 * 目標狀態用「取消」：期限到了一樣關單；期限內顧客回到本站時，Core 會讓訂單留在待付款並開放重新付款，用「失敗」則會馬上關單。
+	 *
+	 * @param array<string,mixed> $detail 訂單的付款明細
+	 * @param array<string,mixed> $data   街口的回覆
+	 */
+	private function not_paid( object $order, array $detail, string $platform_order_id, string $trade_no, ?int $amount, array $data ): YSPaymentReconcileResult {
+		$message = 'JKoPay inquiry reported a failed payment.';
+		$stored  = array_filter(
+			[ $detail['trade_no'] ?? null, $detail['gateway_trade_no'] ?? null, $order->gateway_trade_no ?? null ],
+			static fn( mixed $value ): bool => is_scalar( $value ) && ! in_array( trim( (string) $value ), [ '', $trade_no ], true )
+		);
+		if ( null === $amount || (float) $amount !== (float) ( $order->total ?? 0 ) || [] !== $stored || ( $detail['mer_trade_no'] ?? null ) !== $platform_order_id ) {
+			$held = YSPaymentReconcileResult::hold( $message, null, $data );
+			return method_exists( $held, 'with_observation' ) ? $held->with_observation( [ 'return_state' => 'unpaid', 'kind' => 'unpaid' ] ) : $held;
+		}
+		return YSPaymentReconcileResult::failed( $this->failed_detail( $platform_order_id, $trade_no, $amount ), 'cancelled', $message, [ 'TradeAmt' => $amount ] + $data );
 	}
 
 	/**
@@ -249,19 +275,20 @@ final class YSJkopayPaymentReconciler implements YSPaymentReconcilerInterface {
 		return YSPaymentDetailDTO::from_legacy_array( $legacy, YSJkopayGateway::GATEWAY_ID );
 	}
 
-	/** 付款失敗的付款明細：不帶金額；交易序號空值時 Core 合併會略過。 */
-	private function status_detail( string $platform_order_id, string $trade_no, int $status ): YSPaymentDetailDTO {
+	/** 付款失敗的付款明細。金額是街口回覆的交易金額，給 Core 核對是不是這張訂單，不是收到的錢；交易序號空值時 Core 合併會略過。 */
+	private function failed_detail( string $platform_order_id, string $trade_no, int $amount ): YSPaymentDetailDTO {
 		$legacy = [
 			'payment_type'                  => 'jkopay',
-			'trade_status'                  => (string) $status,
+			'trade_status'                  => '100',
 			'trade_no'                      => $trade_no,
 			'gateway_trade_no'              => $trade_no,
 			'mer_trade_no'                  => $platform_order_id,
-			'response_code'                 => (string) $status,
+			'response_code'                 => '100',
 			'response_message'              => '',
 			'ys_jkopay_platform_order_id'   => $platform_order_id,
 			YSJkopayWebhookHandler::META_TRADE_NO => $trade_no,
-			YSJkopayWebhookHandler::META_LAST_STATUS => $status,
+			YSJkopayWebhookHandler::META_LAST_STATUS => 100,
+			'paid_amount'                   => (float) $amount,
 		];
 
 		return YSPaymentDetailDTO::from_legacy_array( $legacy, YSJkopayGateway::GATEWAY_ID );

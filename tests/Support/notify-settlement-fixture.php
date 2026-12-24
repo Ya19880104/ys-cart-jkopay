@@ -40,6 +40,8 @@ namespace {
 		public static array $rate_keys = [];
 		public static array $rate_limited_keys = [];
 		public static array $actions = [];
+		/** @var list<int> 核心恢復已結束的訂單之後，請結算政策寄店家信的訂單（依序）。 */
+		public static array $restored = [];
 	}
 	class WP_REST_Request {
 		public function __construct( public string $body = '', public array $params = [], public array $headers = [] ) {}
@@ -153,6 +155,8 @@ namespace YangSheep\Ecommerce\Models {
 		public static function table(): string { return 'wp_ys_ec_orders'; }
 		public static function forget( int $id ): void {}
 		public static function find( int $id ): ?object { global $wpdb; ++\NotifyFixture::$find_calls; return \NotifyFixture::$missing ? null : (object) array_merge( \NotifyFixture::$row, [ 'payment_detail' => $wpdb->value ] ); }
+		/** 核心 3.0.4 起入帳讀單用這個：與 find() 讀同一列，查無回 missing。 */
+		public static function find_checked( int $id ): array { $row = self::find( $id ); return null === $row ? [ 'status' => 'missing' ] : [ 'status' => 'found', 'order' => $row ]; }
 		public static function find_by_number( string $number ): ?object { return 'YS7T1' === $number ? self::find( 7 ) : null; }
 		public static function issue_tks_token( int $id ): void {}
 		public static function generate_order_key( int $id, string $number ): string { return 'fixture-key'; }
@@ -217,6 +221,22 @@ namespace YangSheep\Ecommerce\Services\Payment {
 		public const KEY = '_ys_payment_effects';
 		public static function plan_in_detail( array $data, mixed ...$args ): array { return $data; }
 		public static function receipt_id( mixed ...$args ): string { return ''; }
+	}
+	// 核心 3.0.5 起入帳與晚到款紀錄直接用到的兩個類別（正式站一定有）；更早的核心不走那幾處，維持不定義。
+	// 恢復標記照核心的鍵寫；店家信只記有請它寄、當場算寄出，所以從不回報有待補寄的信；名稱回付款方式代碼。
+	if ( '' !== $GLOBALS['notify_core_root'] && is_file( $GLOBALS['notify_core_root'] . '/src/Services/Payment/YSPaymentLateSuccess.php' ) ) {
+		class YSPaymentSettlementPolicy {
+			public const CLOSED_UNPAID_STATUSES = [ 'cancelled', 'failed', 'timeout', 'abnormal', 'trash', 'refunded' ];
+			public static function has_pending_restore_notice( mixed $detail ): bool { return false; }
+			public static function with_paid_after_close_restore( array $detail, string $from_status, array $facts, int $now ): array {
+				$detail['_ys_payment_settlement']['paid_after_close_restored'][ hash( 'sha256', 'payment|' . trim( (string) ( $facts['trade_no'] ?? '' ) ) ) ] ??= [ 'from' => $from_status, 'at' => $now ];
+				return $detail;
+			}
+			public static function notify_paid_restored( int $order_id ): bool { \NotifyFixture::$restored[] = $order_id; return true; }
+		}
+		class YSOrderPaymentMethodDisplay {
+			public static function name( object $order, ?string $method = null, mixed ...$args ): string { return $method ?? (string) ( $order->payment_method ?? '' ); }
+		}
 	}
 	if ( '' === $GLOBALS['notify_core_root'] ) {
 		interface YSPaymentReconcilerInterface {
@@ -324,6 +344,10 @@ namespace {
 		foreach ( [ 'Enums/YSPaymentType.php', 'Enums/YSOrderStatus.php', 'DTOs/YSPaymentDetailDTO.php', 'Database/YSColumnStorageProbe.php', 'Database/YSOrderLookupColumns.php', 'Services/Payment/YSPaymentDetailResult.php', 'Services/Payment/YSPaymentDetailStore.php', 'Services/Payment/YSPaymentAttempt.php', 'Services/Payment/YSPaymentDispatch.php', 'Services/Payment/YSPaymentLifecycleService.php', 'Services/Payment/YSPaidEffectsShutdownBatch.php' ] as $rel ) {
 			require_once $core . '/src/' . $rel;
 		}
+		// 付款明細的 JSON 解碼（YS CART 3.0.5 起）；更早的核心沒有這個檔。
+		if ( is_file( $core . '/src/Services/Payment/YSPaymentDetailJson.php' ) ) {
+			require_once $core . '/src/Services/Payment/YSPaymentDetailJson.php';
+		}
 	}
 	$root = $GLOBALS['notify_plugin_root'];
 	$provider = YS_NOTIFY_PROVIDER;
@@ -355,7 +379,7 @@ namespace {
 	$boot = static function () use ( $provider ): WP_REST_Request {
 		global $wpdb;
 		$wpdb = new NotifyWpdb(); NotifyFixture::$valid = true; NotifyFixture::$missing = false; NotifyFixture::$status_error_once = false; NotifyFixture::$settled = 0; NotifyFixture::$transitions = 0; NotifyFixture::$results = []; NotifyFixture::$seen = []; NotifyFixture::$logs = []; NotifyFixture::$throw_log = false;
-		NotifyFixture::$configured = true; NotifyFixture::$verify_calls = 0; NotifyFixture::$find_calls = 0; NotifyFixture::$rate_keys = []; NotifyFixture::$rate_limited_keys = []; NotifyFixture::$actions = [];
+		NotifyFixture::$configured = true; NotifyFixture::$verify_calls = 0; NotifyFixture::$find_calls = 0; NotifyFixture::$rate_keys = []; NotifyFixture::$rate_limited_keys = []; NotifyFixture::$actions = []; NotifyFixture::$restored = [];
 		NotifyFixture::$row = [ 'id' => 7, 'order_number' => 'YS7T1', 'status' => 'pending', 'total' => 100.0, 'gateway_id' => 'newebpay' === $provider ? 'ys_ec_newebpay_credit' : 'ys_ec_jkopay', 'payment_method' => 'newebpay' === $provider ? 'ys_ec_newebpay_credit' : 'ys_ec_jkopay', 'gateway_trade_no' => '' ];
 		// 街口（D10）：升級前在途的舊格式號碼＝商城單號，綁在明細根層（沒有新格式嘗試鍵）；歸屬判成 legacy_current。
 		$wpdb->value = wp_json_encode( 'newebpay' === $provider
@@ -458,12 +482,25 @@ namespace {
 	else { $body = json_decode( $request->body, true ); $body['transaction']['final_price'] = '1'; $request->body = wp_json_encode( $body ); }
 	$r = $notify( $request );
 	$check( 'M4', 'f. 付款金額與這次嘗試不符：200、不入帳、不送核心、記帳（amount_mismatch）', $held( $r, 'amount_mismatch' ) && 0 === NotifyFixture::$transitions );
-	// 訂單已結束（逾時）時收到目前號碼的付款成功：核心拒絕入帳，記帳給店家；帳本寫失敗要讓街口重送。
+	// 訂單已結束（逾時）時收到目前號碼的付款成功。YS CART 3.0.4 以前核心拒絕入帳，記帳給店家；3.0.4 起恢復成已付款。
+	// 兩種核心都一樣：付款明細寫不進去要回 500 讓街口重送，那一次不動訂單。
+	$restores = '' !== $core && 1 === preg_match( "/define\\(\\s*'YS_ECOMMERCE_VERSION',\\s*'([^']+)'\\s*\\)/", (string) file_get_contents( $core . '/ys-cart.php' ), $core_version )
+		&& version_compare( $core_version[1], '3.0.4', '>=' );
 	$request = $boot(); NotifyFixture::$row['status'] = 'timeout'; $wpdb->query_error_once = true; $r = $notify( $request );
-	$check( 'M4', 'a. 核心拒絕入帳（訂單已逾時）且帳本寫失敗：回 500、沒有帳本、不入帳',
+	$check( 'M4', 'a. 訂單已逾時、付款明細寫不進去：回 500、沒有帳本、不入帳、訂單不動',
 		500 === $r->get_status() && [] === $ledger() && 0 === NotifyFixture::$settled && 'timeout' === NotifyFixture::$row['status'] );
-	$r = $notify( $request ); NotifyFixture::$row['status'] = 'pending';
-	$check( 'M4', 'a. 重送後：200、帳本一筆（lifecycle_rejected）、不入帳、不寫處理標記與交易序號', $held( $r, 'lifecycle_rejected' ) );
+	$r = $notify( $request );
+	if ( $restores ) {
+		$after = json_decode( (string) $wpdb->value, true ) ?: [];
+		$marks = $after['_ys_payment_settlement']['paid_after_close_restored'] ?? null;
+		$check( 'M4', 'a. 重送後（YS CART 3.0.4 起）：200、逾時的訂單恢復成已付款一次、店家通知一次，交易序號與處理標記跟著入帳寫入，沒有帳本',
+			200 === $r->get_status() && 'mark_paid' === ( $r->get_data()['action'] ?? null ) && 1 === NotifyFixture::$settled && 'processing' === NotifyFixture::$row['status']
+			&& 'T-7' === ( $after['_ys_jkopay_trade_no'] ?? null ) && $has_marker() && [] === $ledger() && [ 7 ] === NotifyFixture::$restored
+			&& is_array( $marks ) && 1 === count( $marks ) && 'timeout' === ( $marks[ hash( 'sha256', 'payment|T-7' ) ]['from'] ?? null ) );
+	} else {
+		$left = NotifyFixture::$row['status']; NotifyFixture::$row['status'] = 'pending';
+		$check( 'M4', 'a. 重送後：200、帳本一筆（lifecycle_rejected）、不入帳、訂單留在逾時、不寫處理標記與交易序號', 'timeout' === $left && $held( $r, 'lifecycle_rejected' ) );
+	}
 	if ( '' === $core ) {
 		$request = $boot(); NotifyFixture::$results = [ [ 'success' => false, 'retryable' => false, 'outcome' => 'rejected', 'from' => 'pending', 'to' => 'processing', 'message' => 'fixture rejected' ] ];
 		$r = $notify( $request );

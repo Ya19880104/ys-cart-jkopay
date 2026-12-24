@@ -232,8 +232,20 @@ d10_cell( 'S4c 已入帳後舊號付款', static function (): void {
 d10_cell( 'S4d 已結束訂單收到付款', static function (): void {
 	[ $na, $nb ] = d10_two_attempts( 6 );
 	d10_expire( 6, 'cancelled' );
-	d10_callback( d10_tx( $na, 0, 'TA6', '500' ) );
-	d10_callback( d10_tx( $na, 0, 'TA6', '500' ) );
+	$first = d10_callback( d10_tx( $na, 0, 'TA6', '500' ) );
+	$again = d10_callback( d10_tx( $na, 0, 'TA6', '500' ) );
+	if ( d10_core_restores_closed() ) {
+		d10_check( 'S4d 已取消訂單收到舊號付款（YS CART 3.0.4 起）：恢復成已付款一次、店家通知一次、不記遲到帳本；重送冪等',
+			200 === $first->get_status() && 'mark_paid' === d10_action( $first ) && 200 === $again->get_status() && 'idempotent_noop' === d10_action( $again )
+			&& d10_restored_once( 6, 'cancelled', 'TA6' ) );
+		$other      = d10_callback( d10_tx( $nb, 0, 'TB6', '500' ) );
+		$duplicates = D10::detail( 6 )['_ys_jkopay_duplicate_payments'] ?? null;
+		d10_check( 'S4d 恢復後目前號碼另一筆付款成功（YS CART 3.0.4 起）：記一筆重複付款，不再入帳、不改入帳的交易',
+			200 === $other->get_status() && 'recorded_duplicate' === d10_action( $other ) && is_array( $duplicates ) && 1 === count( $duplicates )
+			&& d10_restored_once( 6, 'cancelled', 'TA6' ) );
+		return;
+	}
+	// YS CART 3.0.4 以前：訂單結束後才收到的付款不改訂單，記帳並通知店家。
 	$ta = count( array_filter( D10::$notices, static fn( array $n ): bool => 'TA6' === $n['transaction'] ) );
 	d10_check( 'S4d 已取消訂單收到舊號付款：不改狀態、記帳、店家通知一次',
 		'cancelled' === D10::status( 6 ) && 1 === count( D10::ledger( 6 ) ) && 1 === $ta );
