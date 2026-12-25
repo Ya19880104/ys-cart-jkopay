@@ -138,6 +138,8 @@ namespace YangSheep\Ecommerce\Core\Provider {
         public static function get( string $id ): array { return \YangSheep\YSCartJkopay\Plugin::manifest(); }
         public static function all(): array { return [ 'ys_jkopay' => \YangSheep\YSCartJkopay\Plugin::manifest() ]; }
         public static function domain_items( array $manifest, string $domain ): array { return 'payment' === $domain ? [ [ 'id' => 'ys_ec_jkopay' ] ] : []; }
+        /** YS CART 3.0.6 起啟用供應商時會問這一家宣告了哪些方式。 */
+        public static function item_ids( array $manifest, string $domain ): array { return array_column( self::domain_items( $manifest, $domain ), 'id' ); }
     }
 }
 namespace YangSheep\Ecommerce\Utils { final class YSCrypto { public static function encrypt_for_storage( $v ): string { return 'encrypted:' . $v; } } }
@@ -256,7 +258,10 @@ namespace {
             $provider_committed = ! $failed || 'real-mirror-false' === $case;
             $check( ($provider_committed ? '1' : '0') === JkoTrace::$options['ys_provider_ys_jkopay_enabled'], 'provider state reflects partial failure exactly' );
             if ( 'real-nochange' === $case ) { $check( 0 === JkoTrace::$cas_attempts, 'nochange true performs zero method CAS writes', JkoTrace::$core_writes ); }
-            if ( 'real-lost-twice' === $case || 'real-lost-once' === $case ) { $check( 2 === JkoTrace::$cas_attempts, 'real Core retries lost exactly once', JkoTrace::$core_writes ); }
+            // 只輸一次的第二次就寫成；每次都輸的重做到 YS CART 自己的上限才放棄（3.0.5 起是 WRITE_ATTEMPTS，以前是兩次）。
+            $limit = YangSheep\Ecommerce\Core\Provider\YSProviderLifecycleState::class . '::WRITE_ATTEMPTS';
+            $limit = defined( $limit ) ? constant( $limit ) : 2;
+            if ( 'real-lost-twice' === $case || 'real-lost-once' === $case ) { $check( ( 'real-lost-once' === $case ? 2 : $limit ) === JkoTrace::$cas_attempts, 'real Core retries a lost write and gives up at its own limit', JkoTrace::$core_writes ); }
             if ( in_array( $case, [ 'real-method-read-error', 'real-cas-false', 'real-lost-twice' ], true ) ) { $check( [] === array_values( array_filter( JkoTrace::$core_writes, static fn($r) => 'update' === $r[0] ) ), 'method failure never proceeds to provider or mirror updates' ); }
             if ( method_exists( 'YangSheep\\Ecommerce\\Core\\Provider\\YSProviderLifecycleState', 'set_provider_methods_enabled' ) ) { $check( in_array( 'ys_methods_payment_state', JkoTrace::$db_reads, true ), 'actual Core reads canonical payment row' ); }
             $check( realpath( (string) (new \ReflectionClass('YangSheep\\Ecommerce\\Core\\Provider\\YSProviderLifecycleState'))->getFileName() ) === realpath( $core_file ), 'actual lifecycle class loaded from supplied blob' );

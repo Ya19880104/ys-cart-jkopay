@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.1.13] - 2026-12-26
+
+### Fixed
+
+- 主動向街口查詢時，這次付款已經記過街口的交易序號，街口卻回覆付款失敗、又沒有給序號：看不出說的是不是同一筆，先不當成付款失敗，之後再查；過了付款期限仍然這樣，由 YS CART 照等候次數關閉訂單。以前會直接當成付款失敗。
+
+### Changed
+
+- 內附的 YS Plugin Hub Client 從 2.0.7 更新到 2.0.12。
+- PHP 8.6 起，類別常數取名 `NAMESPACE` 會出現棄用提醒。本外掛的 `YSJkopayTestConnectionController::NAMESPACE` 拿掉；街口「測試連線」的路由改成先讀 YS CART 的新名稱 `REST_NAMESPACE`，沒有才讀原本的，新舊版 YS CART 都能用。網址與功能不變。
+
 ## [1.1.12] - 2026-12-25
 
 ### Fixed

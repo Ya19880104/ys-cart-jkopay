@@ -24,6 +24,16 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class YSPluginHubClient {
 
     /**
+     * 署名連結的樣式（程式常數，不接受外部輸入）
+     *
+     * @var array<string, string>
+     */
+    private const CREDIT_LINK_STYLES = array(
+        'footer' => 'text-decoration:none;',
+        'hero'   => 'color:rgba(255,255,255,0.95);text-decoration:none;',
+    );
+
+    /**
      * 單例實例
      *
      * @var self|null
@@ -102,10 +112,10 @@ final class YSPluginHubClient {
         }
 
         if ( ! $toolbox_exists ) {
-            // 頂層選單：首頁直接顯示市集；名稱、圖示與位置由共用契約固定。
+            // 頂層選單：首頁直接顯示市集；名稱、圖示與位置由共用契約固定（2.0.9 起名稱「YS 工具箱」）。
             add_menu_page(
-                esc_html__( '電商工具箱', 'ys-plugin-hub-client' ),
-                esc_html__( '電商工具箱', 'ys-plugin-hub-client' ),
+                esc_html__( 'YS 工具箱', 'ys-plugin-hub-client' ),
+                esc_html__( 'YS 工具箱', 'ys-plugin-hub-client' ),
                 'manage_options',
                 'ys-toolbox',
                 array( YSMarketplacePage::class, 'render' ),
@@ -114,7 +124,7 @@ final class YSPluginHubClient {
             );
         }
 
-        // 第一個子選單覆蓋（顯示為「外掛市集」）
+        // 第一個子選單覆蓋（顯示為「外掛市集」；頁面標題是市集頁本身的名稱「YS 外掛市集」）
         add_submenu_page(
             'ys-toolbox',
             esc_html__( 'YS 外掛市集', 'ys-plugin-hub-client' ),
@@ -169,13 +179,95 @@ final class YSPluginHubClient {
      * @return string
      */
     public function admin_footer_text( string $text ): string {
-        $ys_credit = sprintf(
-            /* translators: %s: YANGSHEEP CLOUD link */
-            __( '由 %s 開發與維護', 'ys-plugin-hub-client' ),
-            '<a href="https://yangsheep.com.tw" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">YANGSHEEP CLOUD</a>'
+        return $text . ' | ' . self::developer_credit_html( 'footer' );
+    }
+
+    /**
+     * 「由 YANGSHEEP CLOUD 開發與維護」署名行
+     *
+     * WP 後台頁尾、系統資訊頁與市集頁共用。譯文只當文字：先 esc_html 跳脫，
+     * 再由 format_message() 把唯一的佔位符換成程式自建、已跳脫的連結，譯文格式不合時退回原文。
+     *
+     * @param string $context footer＝WP 後台頁尾；hero＝外掛中心自己頁面的標題列。
+     * @return string 可直接輸出的 HTML
+     */
+    public static function developer_credit_html( string $context = 'footer' ): string {
+        $credit_link = sprintf(
+            '<a href="%s" target="_blank" rel="noopener noreferrer" style="%s">%s</a>',
+            esc_url( 'https://yangsheep.com.tw' ),
+            self::CREDIT_LINK_STYLES[ $context ] ?? self::CREDIT_LINK_STYLES['footer'],
+            esc_html( 'YANGSHEEP CLOUD' )
         );
 
-        return $text . ' | ' . $ys_credit;
+        /* translators: %s: YANGSHEEP CLOUD link */
+        $translated = esc_html__( '由 %s 開發與維護', 'ys-plugin-hub-client' );
+
+        return self::format_message( $translated, esc_html( '由 %s 開發與維護' ), array( $credit_link ) );
+    }
+
+    /**
+     * 組一句帶佔位符的訊息；譯文格式不合時退回原文
+     *
+     * 不把譯文交給 sprintf 當格式字串：譯文多一個 %、寫成 %2$s 或 %S 時 PHP 8 會丟例外，
+     * 已經做完的安裝、更新、啟用、停用、刪除就會被回報成失敗；%.2s 會截斷內容。
+     *
+     * @param string                 $translated 譯文；要輸出成 HTML 時須先跳脫。
+     * @param string                 $original   原文（msgid），跳脫方式與譯文相同。
+     * @param array<int, string|int> $values     依序填入的內容，不會再被解析。
+     * @return string
+     */
+    public static function format_message( string $translated, string $original, array $values ): string {
+        return self::fill_placeholders( $translated, $values )
+            ?? self::fill_placeholders( $original, $values )
+            ?? $original;
+    }
+
+    /**
+     * 把文字裡的佔位符換成指定內容
+     *
+     * 只接受 %s、%1$s 這類位置寫法，值是整數時也接受 %d；%% 輸出字面 %。其他以 % 開頭的寫法
+     * （精度、寬度、超出範圍的位置、其他轉換字元、單獨 %）一律視為不合格。
+     * 每個值都要用到；只有一個值時恰好用一次。
+     *
+     * @param string                 $text   文字
+     * @param array<int, string|int> $values 依序填入的內容
+     * @return string|null 不合格時回傳 null
+     */
+    private static function fill_placeholders( string $text, array $values ): ?string {
+        $parts = preg_split( '/(%(?:%|(?:[1-9]\d?\$)?[sd]))/', $text, -1, PREG_SPLIT_DELIM_CAPTURE );
+        if ( false === $parts ) {
+            return null;
+        }
+
+        $output = '';
+        $next   = 0;
+        $used   = array();
+        foreach ( $parts as $index => $part ) {
+            if ( 0 === $index % 2 ) {
+                if ( false !== strpos( $part, '%' ) ) {
+                    return null;
+                }
+                $output .= $part;
+                continue;
+            }
+            if ( '%%' === $part ) {
+                $output .= '%';
+                continue;
+            }
+
+            $position = false === strpos( $part, '$' ) ? $next++ : (int) substr( $part, 1 ) - 1;
+            if ( ! array_key_exists( $position, $values ) || ( 'd' === substr( $part, -1 ) && ! is_int( $values[ $position ] ) ) ) {
+                return null;
+            }
+            $used[]  = $position;
+            $output .= $values[ $position ];
+        }
+
+        if ( count( array_unique( $used ) ) !== count( $values ) || ( 1 === count( $values ) && 1 !== count( $used ) ) ) {
+            return null;
+        }
+
+        return $output;
     }
 
     /**

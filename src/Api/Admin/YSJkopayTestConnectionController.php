@@ -40,9 +40,6 @@ use YangSheep\Ecommerce\Utils\YSLogger;
 
 class YSJkopayTestConnectionController {
 
-    /** REST namespace（與其他 admin route 共用） */
-    public const NAMESPACE = StorefrontRouteRegistrar::NAMESPACE;
-
     /**
      * 認證失敗時可能出現的 response code（黑名單）
      *
@@ -64,7 +61,11 @@ class YSJkopayTestConnectionController {
      * 註冊 REST routes（給 YSAdminRouteRegistrar::register_all() 呼叫）
      */
     public static function register_routes(): void {
-        register_rest_route( self::NAMESPACE, '/admin/jkopay/test-connection', [
+        // PHP 8.6 棄用名為 namespace 的類別常數，YS CART 新版改叫 REST_NAMESPACE；較舊的版本只有原本的名稱。
+        $namespace = defined( StorefrontRouteRegistrar::class . '::REST_NAMESPACE' )
+            ? StorefrontRouteRegistrar::REST_NAMESPACE
+            : StorefrontRouteRegistrar::NAMESPACE;
+        register_rest_route( $namespace, '/admin/jkopay/test-connection', [
             'methods'             => 'POST',
             'callback'            => [ __CLASS__, 'test_connection' ],
             'permission_callback' => [ \YangSheep\Ecommerce\Api\Admin\YSAdminRestAuth::class, 'permission_admin' ],

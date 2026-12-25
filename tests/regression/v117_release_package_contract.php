@@ -39,11 +39,11 @@ for ($i = 0; $i < $zip->numFiles; $i++) {
 }
 // 本版 ZIP 必須與本地 owner 的完整 Hub bytes 清單相同；不是只看 loader 存在。
 $hubPrefix = 'ys-cart-jkopay/vendor/yangsheep/ys-plugin-hub-client/';
-$ownerPath = $root . '/tests/fixtures/hub-client-2.0.7-manifest.json';
+$ownerPath = $root . '/tests/fixtures/hub-client-2.0.12-manifest.json';
 $ownerBytes = is_file($ownerPath) ? file_get_contents($ownerPath) : false;
 $owner = is_string($ownerBytes) ? json_decode($ownerBytes, true) : null;
 if (!is_array($owner) || 'ys-cart-jkopay' !== ($owner['plugin'] ?? null)
-    || '2.0.7' !== ($owner['bundle']['version'] ?? null) || 19 !== ($owner['bundle']['file_count'] ?? null)) {
+    || '2.0.12' !== ($owner['bundle']['version'] ?? null) || 22 !== ($owner['bundle']['file_count'] ?? null)) {
     fwrite(STDERR, "Release ZIP Hub owner manifest is missing or invalid.\n");
     exit(1);
 }
@@ -75,10 +75,10 @@ $hubRows = '';
 foreach ($hubActual as $path => $row) {
     $hubRows .= $path . "\t" . $row['bytes'] . "\t" . $row['sha256'] . "\n";
 }
-if (19 !== count($hubExpected) || $hubExpected !== $hubActual
+if (22 !== count($hubExpected) || $hubExpected !== $hubActual
     || hash('sha256', $hubRows) !== ($owner['bundle']['file_manifest_sha256'] ?? null)
     || isset($hubActual['src/Admin/YSHubAjaxHandler.php'])) {
-    fwrite(STDERR, "Release ZIP Hub files differ from the pinned full 2.0.7 bundle.\n");
+    fwrite(STDERR, "Release ZIP Hub files differ from the pinned full 2.0.12 bundle.\n");
     exit(1);
 }
 

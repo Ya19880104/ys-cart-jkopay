@@ -469,6 +469,27 @@ namespace {
 	$visit();
 	$check( [] === Shop::$writes && false === $rows()[ JKO ]['enabled'], 'F15 「做過了」的記號這次讀不到：不會再做一次', [ Shop::$writes, $rows() ] );
 
+	// ── 新舊兩個啟用設定同時存在、值不一樣：以新的（供應商管理用的）為準，只有舊的才看舊的 ──
+	// 金鑰都沒填，「更新後要不要把付款方式打開」就只看供應商當成開著還是關著：關著才打開。
+	$enabled = static fn ( ?string $new, ?string $legacy ): array => array_filter( [ PROVIDER => $new, 'ys_ec_jkopay_enabled' => $legacy ], 'is_string' )
+		+ array_diff_key( $old( true, $listed, false ), [ PROVIDER => 1, 'ys_ec_jkopay_enabled' => 1 ] );
+	foreach ( [
+		'H1 新的是關、舊的是開' => [ '0', '1', false ],
+		'H2 新的是開、舊的是關' => [ '1', '0', true ],
+		'H3 只有舊的、是關'     => [ null, '0', false ],
+		'H4 只有舊的、是開'     => [ null, '1', true ],
+	] as $label => [ $new, $legacy, $opened ] ) {
+		$start( $enabled( $new, $legacy ) );
+		$shown = $now()['設定頁'];
+		$visit();
+		$got   = [ $shown, $rows()[ JKO ]['enabled'] ?? null, Shop::$settings['ys_ec_jkopay_method_restored'] ?? null ];
+		$check( [ $opened, ! $opened, '1' ] === $got, $label . '：街口當成' . ( $opened ? '開著，設定頁看得到，不動付款方式' : '關著，設定頁收起，付款方式的開關先還原' ), $got );
+		// 金鑰填好、付款方式開著的網站：設定頁的「啟用街口支付」和結帳頁看的是同一個。
+		$start( [ METHODS => (string) json_encode( $restored ) ] + $keys + $enabled( $new, $legacy ) );
+		$got = array_intersect_key( $now(), [ '設定頁開關' => 1, '結帳列得出' => 1 ] );
+		$check( [ '設定頁開關' => $opened, '結帳列得出' => $opened ] === $got, $label . '：設定頁的開關顯示' . ( $opened ? '開，結帳列得出來' : '關，結帳不列' ), $got );
+	}
+
 	// ── 存不進去與開著舊頁面 ──
 	$start( $keys + [ CHECKOUT => $listed ] );
 	$press();

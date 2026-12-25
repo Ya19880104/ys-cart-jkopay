@@ -265,7 +265,8 @@ namespace {
         // 關單（先前收過款）交給 Core：外掛不自寫備註、不自寄信，照原本留未入帳紀錄。
         // 合併整合：未入帳紀錄改成遲到付款帳本＋訂單事件 jkopay_late_payment（原因：訂單目前的狀態不能入帳）。
         // 先前收過款的單有付款時間；YS CART 3.0.4 起靠它分辨這是重複付款，訂單不恢復。
-        $arrange( 'cancelled', 'ys_ec_ecpay', 'EC-1' ); CastFixture::$row['paid_at'] = '2026-12-06 03:20:00'; $response = $call( CastFixture::callback() ); $late = $late_events();
+        // 原付款的交易編號在付款明細也有一份（金流入帳時兩邊都寫）：YS CART 3.0.5 只拿付款明細那一份分辨是不是同一筆重送，3.0.6 起兩份都看。
+        $arrange( 'cancelled', 'ys_ec_ecpay', 'EC-1', [ 'paid_amount' => '100', 'trade_no' => 'EC-1', 'gateway_trade_no' => 'EC-1' ] ); CastFixture::$row['paid_at'] = '2026-12-06 03:20:00'; $response = $call( CastFixture::callback() ); $late = $late_events();
         CastFixture::check( 'DUP-CLOSED-TO-CORE', 'a closed order is left to Core: no add-on duplicate notes or mail, the late-payment record remains', $is_ack( $response ) && 'payment_held' === $action( $response ) && 0 === count( $notes() ) && 0 === count( CastFixture::$mails )
             && null === $book() && 1 === count( $late ) && 'lifecycle_rejected' === ( $late[0]['data']['reason'] ?? null ) && 'T-7' === ( $late[0]['data']['trade_no'] ?? null )
             && 0 === CastFixture::$paid_transitions && 'cancelled' === CastFixture::$row['status'] && [] === CastFixture::$restored, [ 'data' => $response->get_data() ] + $state() );
@@ -453,11 +454,10 @@ namespace {
                 [ 'data' => $response->get_data() ] + $state() );
         }
 
-        // 觀測後、Core 前訂單根層記的號碼變成別的值。
-        // 合併整合：號碼歸屬改由付款嘗試判定（號碼＝這張單的單號，舊版外掛用它當街口號碼），根層記別的號碼不改變「這是這張單先前那次付款」；
+        // 觀測後、Core 前這張單換了付款號碼：換號時先前送出的號碼會留在 _ys_jkopay_issued_numbers，所以仍認得出是這張單先前那次付款；
         // 訂單已由別的付款收款，所以照重複付款記兩筆備註＋店家信一封，根層記的號碼不被改寫，不留未入帳紀錄。
         $arrange( 'processing', 'ys_ec_ecpay', 'EC-1' );
-        CastFixture::$before_core_find = static function (): void { global $wpdb; $detail = CastFixture::detail(); $detail['ys_jkopay_platform_order_id'] = 'YS-OTHER'; $wpdb->value = wp_json_encode( $detail ); };
+        CastFixture::$before_core_find = static function (): void { global $wpdb; $detail = CastFixture::detail(); $detail['ys_jkopay_platform_order_id'] = 'YS-OTHER'; $detail['_ys_jkopay_issued_numbers'] = [ 'YS7T1', 'YS-OTHER' ]; $wpdb->value = wp_json_encode( $detail ); };
         $response = $call( CastFixture::callback() );
         CastFixture::check( 'DUP-PLATFORM-CHANGED', 'a root number changed before Core does not change attribution: the old-attempt success on an order paid elsewhere is a duplicate payment, the root is kept', null === CastFixture::$before_core_find && $is_ack( $response ) && 'recorded_duplicate' === $action( $response )
             && 2 === count( $notes() ) && 1 === count( CastFixture::$mails ) && $mail_ok( CastFixture::$mails[0] ?? [], 'EC-1' ) && 'YS-OTHER' === ( CastFixture::detail()['ys_jkopay_platform_order_id'] ?? null )

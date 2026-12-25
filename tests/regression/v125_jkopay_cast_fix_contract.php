@@ -132,7 +132,7 @@ namespace {
         // 合併整合：通知入口號碼上限 60 位元組（超過回 400、不查單），所以號碼進事件不會被截；
         // 改驗 60 位元組的多位元組號碼整串、不切字留在遲到付款事件，多 1 位元組就在入口擋下。
         $long_number = str_repeat( '單', 20 );
-        CastFixture::reset(); CastFixture::$row['order_number'] = $long_number; $response = $call( CastFixture::callback( 0, true, '1', $long_number ) ); $recorded = $events( 'jkopay_late_payment' );
+        CastFixture::reset( [ 'ys_jkopay_platform_order_id' => $long_number ] ); CastFixture::$row['order_number'] = $long_number; $response = $call( CastFixture::callback( 0, true, '1', $long_number ) ); $recorded = $events( 'jkopay_late_payment' );
         $too_long = $call( CastFixture::callback( 0, true, '1', $long_number . 'a' ) );
         CastFixture::check( 'K2-UNSETTLED-UTF8-E2E', 'a 60-byte multibyte platform id stays whole in the late-payment event; one more byte is refused at the door', $is_ack( $response ) && 1 === count( $recorded )
             && $long_number === ( $recorded[0]['data']['platform_order_id'] ?? null ) && 1 === preg_match( '//u', (string) ( $recorded[0]['data']['platform_order_id'] ?? '' ) )
@@ -163,19 +163,29 @@ namespace {
                 && $paid_gateway === CastFixture::$row['gateway_id'] && $paid_trade === CastFixture::$row['gateway_trade_no'] && json_decode( (string) $before, true ) === $after && 0 === CastFixture::$effect_calls,
                 [ 'data' => $response->get_data(), 'events' => $recorded, 'mails' => CastFixture::$mails, 'detail_added' => array_diff_key( $after, (array) json_decode( (string) $before, true ) ), 'detail_removed' => array_keys( array_diff_key( (array) json_decode( (string) $before, true ), $after ) ), 'detail_changed' => array_keys( array_filter( $after, static fn( $v, $k ): bool => array_key_exists( $k, (array) json_decode( (string) $before, true ) ) && ( (array) json_decode( (string) $before, true ) )[ $k ] !== $v, ARRAY_FILTER_USE_BOTH ) ) ] + $state() );
         }
-        // 合併整合：舊版外掛以商城單號當街口號碼，所以號碼＝這張單的單號、但根層記著別的號碼時，是這張單先前那一次付款（舊嘗試），
-        // 照「舊嘗試的成功款交 Core 入帳」入帳一次；根層記的號碼不被改寫，入帳號碼另記（退款用），不寫未入帳事件。
+        // 這張單換過付款號碼：換號時會把先前送出的號碼留在 _ys_jkopay_issued_numbers，所以先前那個號碼的成功款認得出是這張單的（舊嘗試），
+        // 交 Core 入帳一次；根層記的號碼不被改寫，入帳號碼另記（退款用），不寫未入帳事件。
+        $renumbered = [ 'ys_jkopay_platform_order_id' => 'YS-OTHER', '_ys_jkopay_issued_numbers' => [ 'YS7T1', 'YS-OTHER' ] ];
         $old_attempt_paid = static function () use ( $events ): bool {
             $detail = CastFixture::detail();
             return 1 === CastFixture::$paid_transitions && 'processing' === CastFixture::$row['status'] && 'T-7' === CastFixture::$row['gateway_trade_no'] && 'YS-OTHER' === ( $detail['ys_jkopay_platform_order_id'] ?? null )
                 && 'YS7T1' === ( $detail['ys_jkopay_paid_platform_order_id'] ?? null ) && 'T-7' === ( $detail['_ys_jkopay_paid_trade_no'] ?? null ) && [] === $events( 'jkopay_paid_not_settled' ) && [] === $events( 'jkopay_late_payment' );
         };
-        CastFixture::reset( [ 'ys_jkopay_platform_order_id' => 'YS-OTHER' ] ); $response = $call( CastFixture::callback() ); $resend = $call( CastFixture::callback() );
-        CastFixture::check( 'K2-PLATFORM-MISMATCH', 'success for the order number while the record holds another number is the old attempt: paid once via Core, record not overwritten', $is_ack( $response ) && 'mark_paid' === $action( $response ) && $is_ack( $resend ) && $old_attempt_paid(), [ 'data' => $response->get_data(), 'resend' => $resend->get_data(), 'detail' => CastFixture::detail() ] + $state() );
-        CastFixture::reset(); CastFixture::$before_core_find = static function (): void { global $wpdb; $detail = CastFixture::detail(); $detail['ys_jkopay_platform_order_id'] = 'YS-OTHER'; $wpdb->value = wp_json_encode( $detail ); };
+        CastFixture::reset( $renumbered ); $response = $call( CastFixture::callback() ); $resend = $call( CastFixture::callback() );
+        CastFixture::check( 'K2-PLATFORM-MISMATCH', 'success for a number sent before the current one is the old attempt: paid once via Core, record not overwritten', $is_ack( $response ) && 'mark_paid' === $action( $response ) && $is_ack( $resend ) && $old_attempt_paid(), [ 'data' => $response->get_data(), 'resend' => $resend->get_data(), 'detail' => CastFixture::detail() ] + $state() );
+        CastFixture::reset(); CastFixture::$before_core_find = static function () use ( $renumbered ): void { global $wpdb; $wpdb->value = wp_json_encode( array_merge( CastFixture::detail(), $renumbered ) ); };
         $response = $call( CastFixture::callback() );
         CastFixture::check( 'K2-PLATFORM-CHANGED-BEFORE-CORE', 'record rewritten between the observation and Core: the number is re-classified at Core as the old attempt and paid once, record not overwritten', null === CastFixture::$before_core_find && $is_ack( $response ) && 'mark_paid' === $action( $response ) && $old_attempt_paid(),
             [ 'data' => $response->get_data(), 'detail' => CastFixture::detail() ] + $state() );
+        // 付款明細沒有送出過這個號碼的紀錄：不因為它和訂單編號一樣就當成這張單的付款。成功款不入帳、留一筆訂單事件給店家核對；付款沒成的狀態不改單。
+        CastFixture::reset( [ 'ys_jkopay_platform_order_id' => 'YS-OTHER' ] ); $response = $call( CastFixture::callback() ); $resend = $call( CastFixture::callback() ); $recorded = $events( 'jkopay_paid_not_settled' );
+        CastFixture::check( 'K2-PLATFORM-NO-RECORD', 'success for a number that equals the order number but was never recorded as sent: not settled, one order event key, record not overwritten', $is_ack( $response ) && 'recorded_unsettled' === $action( $response ) && $is_ack( $resend )
+            && [] !== $recorded && 1 === count( array_unique( array_column( $recorded, 'key' ) ) ) && 0 === CastFixture::$paid_transitions && 'pending' === CastFixture::$row['status'] && '' === CastFixture::$row['gateway_trade_no'] && 'YS-OTHER' === ( CastFixture::detail()['ys_jkopay_platform_order_id'] ?? null ),
+            [ 'data' => $response->get_data(), 'resend' => $resend->get_data(), 'events' => $recorded ] + $state() );
+        foreach ( [ 100, 101, 102 ] as $code ) {
+            CastFixture::reset( [ 'ys_jkopay_platform_order_id' => 'YS-OTHER' ] ); $before = $wpdb->value; $row_before = CastFixture::$row; $response = $call( CastFixture::callback( $code ) );
+            CastFixture::check( 'K2-PLATFORM-NO-RECORD', 'status ' . $code . ' for that number is ACKed without touching the order', $is_ack( $response ) && 'unknown_attempt' === $action( $response ) && $before === $wpdb->value && $row_before === CastFixture::$row && 0 === CastFixture::$paid_transitions, [ 'data' => $response->get_data() ] + $state() );
+        }
         $facts = [ 'order_id' => 7, 'platform_order_id' => 'YS7T1', 'trade_no' => 'T-7', 'status' => 101, 'amount' => null, 'source' => 'callback' ];
         $entry_id = hash( 'sha256', json_encode( $facts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR ) );
         CastFixture::reset( [ '_ys_jkopay_success_observations' => [ 'schema' => 1, 'entries' => [ $entry_id => [ 'kind' => 'provider_success_observed', 'facts' => $facts, 'observed_at' => '2026-12-06 03:00:00' ] ] ] ] );
@@ -199,9 +209,9 @@ namespace {
         $stale_cases = [
             'other-trade'    => static function (): void { CastFixture::reset( [ '_ys_jkopay_trade_no' => 'T-NEW' ] ); CastFixture::$row['gateway_trade_no'] = 'T-NEW'; },
             'other-gateway'  => static function (): void { CastFixture::reset(); CastFixture::$row['gateway_id'] = CastFixture::$row['payment_method'] = 'ys_ec_ecpay'; },
-            'other-platform' => static function (): void { CastFixture::reset( [ 'ys_jkopay_platform_order_id' => 'YS-OTHER' ] ); },
+            'other-platform' => static function () use ( $renumbered ): void { CastFixture::reset( $renumbered ); },
         ];
-        // 合併整合：號碼已不是這張單目前的付款嘗試（列的閘道換了、根層記的是別的號碼）時判成舊嘗試，回 stale_ignored；
+        // 合併整合：號碼已不是這張單目前的付款嘗試（列的閘道換了、這張單已換過付款號碼）時判成舊嘗試，回 stale_ignored；
         // 號碼仍是目前嘗試、只是交易序號不同時回 status_ignored。兩者都 ACK、不改單。
         foreach ( $stale_cases as $case => $arrange ) {
             foreach ( [ 100, 101, 102 ] as $code ) {

@@ -12,6 +12,7 @@ namespace YangSheep\PluginHubClient\Http;
 use YangSheep\PluginHubClient\Database\YSHubClientLogRepo;
 use YangSheep\PluginHubClient\Database\YSHubClientSettingsRepo;
 use YangSheep\PluginHubClient\Registry\YSEndpointRegistry;
+use YangSheep\PluginHubClient\YSPluginHubClient;
 
 if ( ! defined( 'ABSPATH' ) ) {
     exit;
@@ -236,14 +237,7 @@ final class YSHubApiClient {
         // 伺服器錯誤 (5xx) → 記錄失敗
         if ( $status_code >= 500 ) {
             YSCircuitBreaker::record_failure();
-            return new \WP_Error(
-                'ys_hub_server_error',
-                sprintf(
-                    /* translators: %d: HTTP 狀態碼 */
-                    __( 'Hub 伺服器錯誤 (HTTP %d)', 'ys-plugin-hub-client' ),
-                    $status_code
-                )
-            );
+            return new \WP_Error( 'ys_hub_server_error', self::server_error_message( (int) $status_code ) );
         }
 
         // 客戶端錯誤 (4xx) → 不觸發熔斷，但回傳錯誤
@@ -256,6 +250,28 @@ final class YSHubApiClient {
         YSCircuitBreaker::record_success();
 
         return is_array( $decoded ) ? $decoded : array();
+    }
+
+    /**
+     * Hub 回 5xx 的訊息
+     *
+     * 外掛剛在同一個行程裡從舊版更新上來時（WP-Cron 先自動更新、再跑背景更新檢查），
+     * 主類別是更新前載入的舊版，沒有 format_message()，這時直接用原文。
+     *
+     * @param int $status_code HTTP 狀態碼
+     * @return string
+     */
+    private static function server_error_message( int $status_code ): string {
+        if ( ! method_exists( YSPluginHubClient::class, 'format_message' ) ) {
+            return sprintf( 'Hub 伺服器錯誤 (HTTP %d)', $status_code );
+        }
+
+        return YSPluginHubClient::format_message(
+            /* translators: %d: HTTP 狀態碼 */
+            __( 'Hub 伺服器錯誤 (HTTP %d)', 'ys-plugin-hub-client' ),
+            'Hub 伺服器錯誤 (HTTP %d)',
+            array( $status_code )
+        );
     }
 
     /**

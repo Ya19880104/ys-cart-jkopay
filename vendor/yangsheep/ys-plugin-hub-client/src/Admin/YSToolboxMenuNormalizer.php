@@ -1,6 +1,6 @@
 <?php
 /**
- * Shared 電商工具箱 menu normalization.
+ * Shared YS 工具箱 menu normalization.
  *
  * @package YangSheep\PluginHubClient\Admin
  */
@@ -74,8 +74,9 @@ final class YSToolboxMenuNormalizer {
             return;
         }
 
-        $entry[0] = esc_html__( '電商工具箱', 'ys-plugin-hub-client' );
-        $entry[3] = esc_html__( '電商工具箱', 'ys-plugin-hub-client' );
+        // 2.0.9：頂層名稱「YS 工具箱」；圖示與位置照 2.0.7。市集頁本身的標題「YS 外掛市集」在子選單那一列，這裡不碰。
+        $entry[0] = esc_html__( 'YS 工具箱', 'ys-plugin-hub-client' );
+        $entry[3] = esc_html__( 'YS 工具箱', 'ys-plugin-hub-client' );
         $entry[6] = 'dashicons-store';
 
         unset( $menu[ $source_key ] );

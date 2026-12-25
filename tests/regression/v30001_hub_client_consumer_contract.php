@@ -77,7 +77,7 @@ function ys_hub_owner_code(string $source): string {
 }
 
 try {
-    $manifest = json_decode(ys_hub_owner_read($root . '/tests/fixtures/hub-client-2.0.7-manifest.json'), true, 512, JSON_THROW_ON_ERROR);
+    $manifest = json_decode(ys_hub_owner_read($root . '/tests/fixtures/hub-client-2.0.12-manifest.json'), true, 512, JSON_THROW_ON_ERROR);
     if (!is_array($manifest)) {
         throw new RuntimeException('owner manifest must be an object');
     }
@@ -93,8 +93,8 @@ try {
     $bundleRoot = $root . '/vendor/yangsheep/ys-plugin-hub-client';
     $declared = $bundle['files'] ?? [];
     ys_hub_owner_check('vendor/yangsheep/ys-plugin-hub-client' === ($bundle['root'] ?? null)
-        && '2.0.7' === ($bundle['version'] ?? null) && 'full' === ($bundle['mode'] ?? null)
-        && 19 === ($bundle['file_count'] ?? null) && is_array($declared) && 19 === count($declared), 'F384 full 2.0.7 has exactly 19 declared files');
+        && '2.0.12' === ($bundle['version'] ?? null) && 'full' === ($bundle['mode'] ?? null)
+        && 22 === ($bundle['file_count'] ?? null) && is_array($declared) && 22 === count($declared), 'F384 full 2.0.12 has exactly 22 declared files');
     $expected = [];
     $safe = is_array($declared);
     foreach (is_array($declared) ? $declared : [] as $entry) {
@@ -108,7 +108,7 @@ try {
         }
         $expected[$path] = $entry;
     }
-    ys_hub_owner_check($safe && 19 === count($expected), 'H0 inventory paths are local and unique');
+    ys_hub_owner_check($safe && 22 === count($expected), 'H0 inventory paths are local and unique');
     ksort($expected, SORT_STRING);
     $actual = [];
     $noLinks = is_dir($bundleRoot) && !is_link($bundleRoot);
@@ -138,7 +138,7 @@ try {
     }
     ys_hub_owner_check($same && hash('sha256', $rows) === ($bundle['file_manifest_sha256'] ?? null), 'H0 raw bundle bytes and manifest digest agree');
     $loader = ys_hub_owner_read($bundleRoot . '/ys-plugin-hub-client.php');
-    ys_hub_owner_check(['2.0.7'] === ys_hub_owner_literal_defines($loader, 'YS_HUB_CLIENT_VERSION'), 'F384 loader defines literal version 2.0.7 exactly once');
+    ys_hub_owner_check(['2.0.12'] === ys_hub_owner_literal_defines($loader, 'YS_HUB_CLIENT_VERSION'), 'F384 loader defines literal version 2.0.12 exactly once');
     ys_hub_owner_check([] === ys_hub_owner_literal_defines($loader, 'YS_HUB_CLIENT_INSTALL_ONLY'), 'F384 addon full loader does not enable install-only');
     $rest = ys_hub_owner_code(ys_hub_owner_read($bundleRoot . '/src/Admin/YSHubRestController.php'));
     $facade = ys_hub_owner_code(ys_hub_owner_read($bundleRoot . '/src/YSPluginHubClient.php'));

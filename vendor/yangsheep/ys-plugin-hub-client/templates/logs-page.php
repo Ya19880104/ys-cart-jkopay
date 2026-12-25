@@ -72,10 +72,8 @@ $ys_plugins = \YangSheep\PluginHubClient\YSPluginHubClient::detect_ys_plugins();
 				<?php esc_html_e( '系統資訊', 'ys-plugin-hub-client' ); ?>
 			</div>
 			<div class="ys-hero-subtitle"><?php
-				printf(
-					esc_html__( '由 %s 開發與維護', 'ys-plugin-hub-client' ),
-					'<a href="https://yangsheep.com.tw" target="_blank" rel="noopener noreferrer" style="color:rgba(255,255,255,0.95);text-decoration:none;">YANGSHEEP CLOUD</a>'
-				);
+				// 共用署名行：譯文已跳脫且不當格式字串，連結由程式自建。
+				echo \YangSheep\PluginHubClient\YSPluginHubClient::developer_credit_html( 'hero' );
 			?></div>
 		</div>
 	</div>

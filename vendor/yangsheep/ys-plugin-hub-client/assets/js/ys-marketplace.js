@@ -1,6 +1,6 @@
 /**
  * YS Plugin Hub Client - 市集頁面前端邏輯
- * v2.0.7
+ * v2.0.12
  *
  * 所有操作走 WordPress REST；POST 使用 JSON body 與 wp_rest nonce。
  */

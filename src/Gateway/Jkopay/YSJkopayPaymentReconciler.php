@@ -24,7 +24,7 @@ use YangSheep\Ecommerce\Utils\YSLogger;
  *         交易號無法辨識、與這次嘗試已記錄的不同（只核新格式號碼）、幣別或金額不符時 hold，
  *         訂單事件照寫原因，並給 Core 留一筆「已付款但沒入帳」（YSJkopayLatePaid），Core 不會開放重付。
  *       - 100 付款失敗：付款編號、交易序號、金額都和訂單相同時判失敗（目標狀態是取消），Core 照付款期限關單；
- *         對不上時 hold 並標成沒有付款，見 not_paid()。目前嘗試已記過別筆交易序號時只 hold。
+ *         對不上時 hold 並標成沒有付款，見 not_paid()。目前嘗試已記過交易序號、街口回的不同或沒有給時只 hold。
  *         之後 Core 開的新嘗試換新號碼，舊號碼若晚到成功仍照晚到成功流程交 Core 入帳。
  *       - 101 訂單尚未付款、102 訂單編號不存在、其他：hold（不是付款失敗）。
  */
@@ -100,9 +100,9 @@ final class YSJkopayPaymentReconciler implements YSPaymentReconcilerInterface {
 		$trade_no    = is_string( $transaction['tradeNo'] ?? null ) ? trim( $transaction['tradeNo'] ) : '';
 
 		if ( 100 === $status ) {
-			// 官方 100＝付款失敗。目前嘗試已記過別筆交易序號時，這筆失敗不屬於它，不判失敗。
-			if ( '' !== $trade_no && '' !== $recorded_trade && $recorded_trade !== $trade_no ) {
-				return YSPaymentReconcileResult::hold( 'JKoPay inquiry failed trade differs from the recorded one.', null, $data );
+			// 官方 100＝付款失敗。目前嘗試已記過交易序號時，要是同一個才判失敗；不同、或街口沒有給序號，都看不出是同一筆，先等之後再查。
+			if ( '' !== $recorded_trade && $recorded_trade !== $trade_no ) {
+				return YSPaymentReconcileResult::hold( 'JKoPay inquiry failed trade does not match the recorded one.', null, $data );
 			}
 			return $this->not_paid( $order, $detail, $platform_order_id, $trade_no, $this->extract_paid_amount( $transaction ), $data );
 		}

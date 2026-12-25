@@ -17,6 +17,7 @@ use YangSheep\PluginHubClient\Http\YSHubApiClient;
 use YangSheep\PluginHubClient\Marketplace\YSMarketplaceInstaller;
 use YangSheep\PluginHubClient\Registry\YSEndpointRegistry;
 use YangSheep\PluginHubClient\Updater\YSUpdateChecker;
+use YangSheep\PluginHubClient\YSPluginHubClient;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -31,7 +32,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 final class YSHubRestController {
 
-    private const NAMESPACE = 'ys-hub-client/v1';
+    private const REST_NAMESPACE = 'ys-hub-client/v1';
 
     /**
      * Attach route registration to the WordPress REST lifecycle.
@@ -67,7 +68,7 @@ final class YSHubRestController {
      */
     private static function register_route( string $route, string $methods, string $callback, string $capability ): void {
         register_rest_route(
-            self::NAMESPACE,
+            self::REST_NAMESPACE,
             $route,
             array(
                 'methods'             => $methods,
@@ -234,6 +235,8 @@ final class YSHubRestController {
                 'slug'             => $slug,
                 'name'             => self::normalize_string( $row['name'] ?? null, $slug ),
                 'version'          => self::normalize_string( $row['version'] ?? null ),
+                'requires_php'     => self::normalize_string( $row['requires_php'] ?? null ),
+                'requires'         => self::normalize_string( $row['requires'] ?? null ),
                 'description'      => self::normalize_string( $row['description'] ?? null ),
                 'icon'             => self::normalize_token( $row['icon'] ?? null, 'dashicons-admin-plugins' ),
                 'category'         => self::normalize_string( $row['category'] ?? null ),
@@ -342,10 +345,11 @@ final class YSHubRestController {
         $plugin_data = self::get_updated_plugin_data( $slug, $version );
 
         return self::success( array(
-            'message' => sprintf(
+            'message' => YSPluginHubClient::format_message(
                 /* translators: %s: 外掛 slug */
                 __( '外掛 %s 安裝成功', 'ys-plugin-hub-client' ),
-                $slug
+                '外掛 %s 安裝成功',
+                array( $slug )
             ),
             'plugin'  => $plugin_data,
         ) );
@@ -370,19 +374,18 @@ final class YSHubRestController {
         $result = YSMarketplaceInstaller::update( $slug, $version );
 
         if ( is_wp_error( $result ) ) {
-            return self::failure( array(
-                'message' => $result->get_error_message(),
-            ) );
+            return self::failure( self::update_error_payload( $result ) );
         }
 
         // 回傳更新後的外掛完整狀態（讓 JS 整張卡片重新渲染）
         $plugin_data = self::get_updated_plugin_data( $slug, $version );
 
         return self::success( array(
-            'message' => sprintf(
+            'message' => YSPluginHubClient::format_message(
                 /* translators: %s: 外掛 slug */
                 __( '外掛 %s 更新成功', 'ys-plugin-hub-client' ),
-                $slug
+                '外掛 %s 更新成功',
+                array( $slug )
             ),
             'plugin'  => $plugin_data,
         ) );
@@ -581,7 +584,14 @@ final class YSHubRestController {
         }
 
         if ( empty( $plugin_file ) ) {
-            return self::failure( array( 'message' => sprintf( __( '找不到外掛 %s', 'ys-plugin-hub-client' ), $slug ) ) );
+            return self::failure( array(
+                'message' => YSPluginHubClient::format_message(
+                    /* translators: %s: 外掛 slug */
+                    __( '找不到外掛 %s', 'ys-plugin-hub-client' ),
+                    '找不到外掛 %s',
+                    array( $slug )
+                ),
+            ) );
         }
 
         $result = activate_plugin( $plugin_file );
@@ -596,7 +606,12 @@ final class YSHubRestController {
         $plugin_data = self::get_updated_plugin_data( $slug, '' );
 
         return self::success( array(
-            'message' => sprintf( __( '外掛 %s 已啟用', 'ys-plugin-hub-client' ), $slug ),
+            'message' => YSPluginHubClient::format_message(
+                /* translators: %s: 外掛 slug */
+                __( '外掛 %s 已啟用', 'ys-plugin-hub-client' ),
+                '外掛 %s 已啟用',
+                array( $slug )
+            ),
             'plugin'  => $plugin_data,
         ) );
     }
@@ -626,7 +641,14 @@ final class YSHubRestController {
         }
 
         if ( empty( $plugin_file ) ) {
-            return self::failure( array( 'message' => sprintf( __( '找不到外掛 %s', 'ys-plugin-hub-client' ), $slug ) ) );
+            return self::failure( array(
+                'message' => YSPluginHubClient::format_message(
+                    /* translators: %s: 外掛 slug */
+                    __( '找不到外掛 %s', 'ys-plugin-hub-client' ),
+                    '找不到外掛 %s',
+                    array( $slug )
+                ),
+            ) );
         }
 
         // 檢查是否為最後一個啟用的 YS 外掛（停用後市集會消失）
@@ -647,7 +669,12 @@ final class YSHubRestController {
         $plugin_data = self::get_updated_plugin_data( $slug, '' );
 
         return self::success( array(
-            'message'  => sprintf( __( '外掛 %s 已停用', 'ys-plugin-hub-client' ), $slug ),
+            'message'  => YSPluginHubClient::format_message(
+                /* translators: %s: 外掛 slug */
+                __( '外掛 %s 已停用', 'ys-plugin-hub-client' ),
+                '外掛 %s 已停用',
+                array( $slug )
+            ),
             'plugin'   => $plugin_data,
             'is_last'  => $is_last,
             'redirect' => $is_last ? admin_url( 'plugins.php' ) : '',
@@ -680,7 +707,14 @@ final class YSHubRestController {
         }
 
         if ( empty( $plugin_file ) ) {
-            return self::failure( array( 'message' => sprintf( __( '找不到外掛 %s', 'ys-plugin-hub-client' ), $slug ) ) );
+            return self::failure( array(
+                'message' => YSPluginHubClient::format_message(
+                    /* translators: %s: 外掛 slug */
+                    __( '找不到外掛 %s', 'ys-plugin-hub-client' ),
+                    '找不到外掛 %s',
+                    array( $slug )
+                ),
+            ) );
         }
 
         // 先停用
@@ -707,7 +741,12 @@ final class YSHubRestController {
         }
 
         return self::success( array(
-            'message'  => sprintf( __( '外掛 %s 已刪除', 'ys-plugin-hub-client' ), $slug ),
+            'message'  => YSPluginHubClient::format_message(
+                /* translators: %s: 外掛 slug */
+                __( '外掛 %s 已刪除', 'ys-plugin-hub-client' ),
+                '外掛 %s 已刪除',
+                array( $slug )
+            ),
             'redirect' => ( 0 === $remaining_ys ) ? admin_url( 'plugins.php' ) : '',
         ) );
     }
@@ -916,6 +955,53 @@ final class YSHubRestController {
             ),
             $status
         );
+    }
+
+    /** Public copy never uses upstream messages; only validated compatibility data is exposed. */
+    private static function update_error_payload( WP_Error $error ): array {
+        $code = $error->get_error_code();
+        $message = match ( $code ) {
+            'ys_hub_plugin_not_found'           => __( '找不到要更新的外掛，請重新整理外掛清單。', 'ys-plugin-hub-client' ),
+            'ys_hub_no_download_url'            => __( '無法取得外掛下載連結，請稍後再試。', 'ys-plugin-hub-client' ),
+            'ys_hub_package_host_blocked'       => __( '外掛套件的下載來源未通過安全檢查，更新未執行。', 'ys-plugin-hub-client' ),
+            'ys_hub_update_failed'              => __( '外掛更新未完成，請稍後再試或聯絡支援。', 'ys-plugin-hub-client' ),
+            'incompatible_php_required_version' => __( '此外掛版本與目前的 PHP 版本不相容，更新未執行。', 'ys-plugin-hub-client' ),
+            'incompatible_wp_required_version'  => __( '此外掛版本與目前的 WordPress 版本不相容，更新未執行。', 'ys-plugin-hub-client' ),
+            default => YSPluginHubClient::format_message(
+                /* translators: %s: Stable error code, never an upstream error message. */
+                __( '外掛更新未完成，請稍後再試或聯絡支援（錯誤碼：%s）。', 'ys-plugin-hub-client' ),
+                '外掛更新未完成，請稍後再試或聯絡支援（錯誤碼：%s）。',
+                array( $code )
+            ),
+        };
+        $payload = array( 'code' => $code, 'message' => $message, 'data' => null );
+        $platform = match ( $error->get_error_code() ) {
+            'incompatible_php_required_version' => 'php',
+            'incompatible_wp_required_version'  => 'wordpress',
+            default                            => null,
+        };
+        $details = $error->get_error_data();
+        if ( null === $platform || ! is_array( $details ) || ( $details['platform'] ?? null ) !== $platform
+            || ! is_string( $details['current_version'] ?? null ) || ! preg_match( '/^\d+(?:\.\d+)*(?:[-+][a-zA-Z0-9.-]+)?$/D', $details['current_version'] )
+            || ! is_string( $details['required_version'] ?? null ) || ! preg_match( '/^\d+(?:\.\d+)*$/D', $details['required_version'] ) ) {
+            return $payload;
+        }
+        $payload['data'] = array(
+            'platform'         => $platform,
+            'current_version'  => $details['current_version'],
+            'required_version' => $details['required_version'],
+        );
+        $payload['message'] = YSPluginHubClient::format_message(
+            /* translators: 1: PHP or WordPress, 2: Required version, 3: Current version. */
+            __( '此外掛版本需要 %1$s %2$s 或更新版本；目前為 %1$s %3$s，更新未執行。', 'ys-plugin-hub-client' ),
+            '此外掛版本需要 %1$s %2$s 或更新版本；目前為 %1$s %3$s，更新未執行。',
+            array(
+                'php' === $platform ? 'PHP' : 'WordPress',
+                $payload['data']['required_version'],
+                $payload['data']['current_version'],
+            )
+        );
+        return $payload;
     }
 
     private static function failure( array $data, int $status = 200 ): WP_REST_Response {

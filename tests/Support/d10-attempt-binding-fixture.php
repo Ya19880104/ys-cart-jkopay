@@ -16,9 +16,12 @@ declare( strict_types = 1 );
 namespace {
 	define( 'ABSPATH', __DIR__ . '/' );
 	define( 'YS_ECOMMERCE_TABLE_PREFIX', 'ys_ec_' );
-	// 要讀外掛 manifest 的測具先自己定義成外掛根目錄；沒定義的測具不載入核心的供應商開關（沒有 manifest 可讀），照設定值判斷啟用。
+	// 要用核心供應商開關的測具先自己定義外掛目錄；沒定義的測具不載入核心的供應商開關，照設定值判斷啟用。
 	$GLOBALS['d10_real_lifecycle'] = defined( 'YS_CART_JKOPAY_DIR' );
-	defined( 'YS_CART_JKOPAY_DIR' ) || define( 'YS_CART_JKOPAY_DIR', __DIR__ . '/' );
+	// 核心顯示付款方式名稱時會讀外掛的 manifest.php，所以目錄要指到外掛根目錄，不能是測試目錄。
+	defined( 'YS_CART_JKOPAY_DIR' ) || define( 'YS_CART_JKOPAY_DIR', rtrim( $GLOBALS['d10_plugin_root'], '/\\' ) . '/' );
+	defined( 'YS_CART_JKOPAY_VERSION' ) || define( 'YS_CART_JKOPAY_VERSION', 'fixture' );
+	defined( 'YS_CART_JKOPAY_BASENAME' ) || define( 'YS_CART_JKOPAY_BASENAME', 'ys-cart-jkopay/ys-cart-jkopay.php' );
 
 	final class D10 {
 		public const SECRET     = 'fixture-secret-key-not-real';
@@ -493,6 +496,10 @@ namespace {
 	function is_wp_error( mixed $thing ): bool { return $thing instanceof WP_Error; }
 	function wp_remote_retrieve_response_code( mixed $response ): int|string { return is_array( $response ) ? (int) ( $response['response']['code'] ?? 0 ) : ''; }
 	function wp_remote_retrieve_body( mixed $response ): string { return is_array( $response ) ? (string) ( $response['body'] ?? '' ) : ''; }
+	if ( ! function_exists( 'sanitize_key' ) ) {
+		// 核心收外掛的 manifest 時會用到；沒有它，manifest 會整份被退回。
+		function sanitize_key( mixed $key ): string { return (string) preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $key ) ); }
+	}
 	if ( ! function_exists( 'mb_substr' ) ) {
 		// -n 下沒有 mbstring；舊版閘道用 mb_substr 截商城單號（本測具的單號全是 ASCII）。
 		function mb_substr( string $string, int $start, ?int $length = null, ?string $encoding = null ): string {

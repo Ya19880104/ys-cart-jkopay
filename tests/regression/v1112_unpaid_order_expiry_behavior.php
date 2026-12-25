@@ -88,6 +88,10 @@ foreach ( [
 $leave( 110, [ 'gateway_trade_no' => 'TX1' ] );
 $got = $ask( 110 );
 $check( $accepted === [ $got[0], $got[2] ], 'A 訂單上已經記下同一個街口交易序號：照樣收下', $got );
+$leave( 111 );
+D10::set_detail( 111, [ '_ys_jkopay_trade_no' => 'TX1' ] + D10::detail( 111 ) );
+$got = $ask( 111 );
+$check( $accepted === [ $got[0], $got[2] ], 'A 這次付款記過街口交易序號、街口回同一個：照樣收下', $got );
 
 // ── B：核對不會過的，改回「沒有付款」 ───────────────────────────────────────────────────────────────────────────
 $leave( 201, [ 'total' => '500.40' ] );
@@ -120,6 +124,8 @@ $leave( 301 );
 D10::set_detail( 301, [ '_ys_jkopay_trade_no' => 'TX-RECORDED' ] + D10::detail( 301 ) );
 $got = $ask( 301 );
 $check( $waiting === $got, 'C1 這次付款已經記過另一筆交易序號：這筆失敗不是它的，照舊只等', $got );
+$got = $ask( 301, '500', '' );
+$check( $waiting === $got, 'C1 這次付款已經記過交易序號、街口回付款失敗卻沒有給序號：看不出是不是同一筆，先不關單，之後再查', $got );
 foreach ( [ 101 => '還沒付款', 102 => '編號不存在' ] as $status => $label ) {
 	$leave( 201 + $status );
 	$got = $ask( 201 + $status, '500', '', $status );

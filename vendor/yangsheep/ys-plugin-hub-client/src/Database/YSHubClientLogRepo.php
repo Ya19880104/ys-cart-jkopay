@@ -64,8 +64,11 @@ final class YSHubClientLogRepo {
     public function table_exists(): bool {
         global $wpdb;
         $table = $this->table();
+        // 表名含底線，`LIKE` 會把底線當單一字元萬用字元；先 esc_like 再比對，
+        // 排在前面的另一張名稱相近的表才不會被當成這張，結果也逐字比對。
+        $pattern = method_exists( $wpdb, 'esc_like' ) ? $wpdb->esc_like( $table ) : $table;
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-        return $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) === $table;
+        return $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $pattern ) ) === $table;
     }
 
     /**

@@ -3,13 +3,13 @@
  * Plugin Name: YS Plugin Hub Client
  * Plugin URI:  https://yangsheep.com.tw
  * Description: YANGSHEEP DESIGN 外掛市集客戶端 — 連接 Hub 取得更新和市集資訊。
- * Version:     2.0.7
+ * Version:     2.0.12
  * Author:      YANGSHEEP DESIGN
  * Author URI:  https://yangsheep.com.tw
  * License:     GPL-2.0-or-later
  * Text Domain: ys-plugin-hub-client
  * Domain Path: /languages
- * Requires PHP: 8.2
+ * Requires PHP: 8.0
  * Requires at least: 5.8
  *
  * @package YangSheep\PluginHubClient
@@ -35,6 +35,44 @@ if ( class_exists( '\YangSheep\PluginHubClient\Admin\YSToolboxMenuNormalizer', f
     \YangSheep\PluginHubClient\Admin\YSToolboxMenuNormalizer::register();
 }
 
+/*
+ * 頂層選單叫「YS 工具箱」。舊副本先載入時，PHP 留的是它的 normalizer（寫死舊名稱），
+ * 所以名稱校正放在只有 2.0.10 起才有的類別（YSToolboxLabelPass）。它註冊在先載入的舊副本之後，
+ * 同一個 priority 照註冊順序跑，舊副本寫回的名稱會被它改過來。
+ */
+$ys_hub_client_label_pass = __DIR__ . '/src/Admin/YSToolboxLabelPass.php';
+if (
+    ! class_exists( '\YangSheep\PluginHubClient\Admin\YSToolboxLabelPass', false )
+    && file_exists( $ys_hub_client_label_pass )
+) {
+    require_once $ys_hub_client_label_pass;
+}
+if ( class_exists( '\YangSheep\PluginHubClient\Admin\YSToolboxLabelPass', false ) ) {
+    \YangSheep\PluginHubClient\Admin\YSToolboxLabelPass::register();
+
+    /*
+     * 舊副本在類別不存在時才載入自己的名稱類別，然後呼叫 register()。先宣告同名類別（轉給上面的名稱校正），
+     * 那幾份就不會載入：
+     * - YSToolboxMenuLabel：2.0.9 開發期間的副本，會改成沒有發布的「YS 外掛市集」；
+     * - YSToolboxBrandingCompatibility：ys-cart-blocksy 1.2.5／1.2.6 內附的 2.0.8，會改成「YS Plugin」。
+     */
+    $ys_hub_client_menu_label = __DIR__ . '/src/Admin/YSToolboxMenuLabel.php';
+    if (
+        ! class_exists( '\YangSheep\PluginHubClient\Admin\YSToolboxMenuLabel', false )
+        && file_exists( $ys_hub_client_menu_label )
+    ) {
+        require_once $ys_hub_client_menu_label;
+    }
+
+    $ys_hub_client_branding_compat = __DIR__ . '/src/Admin/YSToolboxBrandingCompatibility.php';
+    if (
+        ! class_exists( '\YangSheep\PluginHubClient\Admin\YSToolboxBrandingCompatibility', false )
+        && file_exists( $ys_hub_client_branding_compat )
+    ) {
+        require_once $ys_hub_client_branding_compat;
+    }
+}
+
 /* ──────────────────────────────────────────────
  * 防止重複載入（必須在常數定義之前！）
  * 當多個 YS 外掛的 vendor/ 都包含此檔案時，只載入第一個。
@@ -46,7 +84,7 @@ if ( defined( 'YS_HUB_CLIENT_VERSION' ) || did_action( 'ys_hub_client_loaded' ) 
 /* ──────────────────────────────────────────────
  * 常數定義（放在防重複之後，確保只定義一次）
  * ────────────────────────────────────────────── */
-define( 'YS_HUB_CLIENT_VERSION', '2.0.7' );
+define( 'YS_HUB_CLIENT_VERSION', '2.0.12' );
 define( 'YS_HUB_CLIENT_FILE', __FILE__ );
 define( 'YS_HUB_CLIENT_DIR', plugin_dir_path( __FILE__ ) );
 define( 'YS_HUB_CLIENT_URL', plugin_dir_url( __FILE__ ) );

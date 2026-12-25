@@ -33,6 +33,21 @@ namespace YangSheep\Ecommerce {
 			self::$writes[] = $key;
 			return true;
 		}
+
+		/** 直接讀設定列（不看快取，也不算一次設定表查詢）。 */
+		public function read_setting_for_update( string $key ): array {
+			$value = self::$settings[ $key ] ?? null;
+			return [ 'status' => null === $value ? 'missing' : 'value', 'value' => $value ];
+		}
+
+		public function insert_setting_if_absent( string $key, string $value ): string {
+			return array_key_exists( $key, self::$settings ) ? 'lost' : ( $this->update_setting( $key, $value ) ? 'written' : 'failed' );
+		}
+
+		/** 值還是讀到的那個才寫（YS CART 3.0.5 起，付款方式與結帳清單都這樣寫）。 */
+		public function compare_and_set_setting( string $key, ?string $expected, string $value ): string {
+			return ( self::$settings[ $key ] ?? null ) !== $expected ? 'lost' : ( $this->update_setting( $key, $value ) ? 'written' : 'failed' );
+		}
 	}
 }
 
@@ -112,6 +127,11 @@ namespace {
 
 	function wp_json_encode( $value, int $flags = 0 ): string {
 		return json_encode( $value, $flags | JSON_THROW_ON_ERROR );
+	}
+
+	// 沒有外掛掛接點。核心寫付款方式開關時會先收集各外掛的宣告（YS CART 3.0.5 起）；街口的宣告由設定頁直接交給核心。
+	function apply_filters( string $hook, mixed $value, mixed ...$args ): mixed {
+		return $value;
 	}
 
 	function absint( string $value ): int {
